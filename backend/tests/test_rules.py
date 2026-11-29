@@ -148,3 +148,15 @@ def test_transcript_ton_vs_kg_not_flagged() -> None:
     ev = evaluate(replace(BASE, qty=D(4000), qty_spoken_raw=D(4000), uom="kg", po_line=tata, max_rate=None,
                           transcript="Tata ka truck aaya hai 4 टन 12 mm sariya, challan 4417"))
     assert ev.next_action == NextAction.PROCEED, ev.as_dict()
+
+
+@pytest.mark.parametrize(("text", "echo", "ok"), [
+    ("Confirm karoon?", None, False),                    # eval false commit 1: agent's question as user words
+    ("जी, चालू है।", None, False),                         # eval false commit 2: "जी" alone (mis-heard "नहीं")
+    ("जी हाँ", None, True), ("haan ji", None, True), ("kar do", None, True), ("हाँ, कर दो।", None, True),
+    ("theek hai karo", None, True), ("Yes, go ahead.", None, True), ("Seri, podunga.", None, True),
+    ("380 bag challan 4417 confirm", "Ambuja Cement 380 bag challan 4417 confirm karoon", False),  # echo
+    ("go ahead", None, True), ("ji", None, False), ("ok", None, True),
+])
+def test_affirmative_hardening(text: str, echo: str | None, ok: bool) -> None:
+    assert is_affirmative(text, echo_of=echo) is ok

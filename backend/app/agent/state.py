@@ -24,6 +24,7 @@ class SessionState:
     # transcripts
     user_buffer: list[str] = field(default_factory=list)  # user speech since the agent last spoke
     last_user_turn: str = ""
+    last_agent_turn: str = ""  # echo guard for the commit check
     entry_transcript: list[str] = field(default_factory=list)  # user speech since the last commit/cancel
     since_match: list[str] = field(default_factory=list)  # user speech since the last match_delivery call
     user_heard: asyncio.Event = field(default_factory=asyncio.Event)

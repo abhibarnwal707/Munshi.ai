@@ -224,7 +224,8 @@ def build_tools(st: SessionState) -> list[FunctionTool]:
         async with sf() as db:
             r = await ledger.commit_entry(db, draft_id=draft_ids, session_id=st.session_id,
                                           confirmation_text=confirmation_text, user_transcript=user_words or None,
-                                          geo=st.geo, created_by_id=st.user_id, policy=policy())
+                                          geo=st.geo, created_by_id=st.user_id, policy=policy(),
+                                          agent_last=st.last_agent_turn)
         bus.publish("commit", session_id=st.session_id, site=st.site_code, draft_id=draft_ids, ok=r.get("ok"),
                     code=r.get("code"), user_words=user_words, model_words=confirmation_text)
         if r.get("ok"):

@@ -476,13 +476,18 @@ def evaluate_grn(line_inputs: list[RuleInput]) -> GRNEvaluation:
 
 # --------------------------------------------------------------------------- confirmation guard (improvement A)
 
+# Strong affirmatives: enough on their own.
 _AFFIRM = {
-    "haan", "han", "haa", "ha", "haanji", "ji", "theek", "thik", "thick", "sahi", "karo", "kar", "do", "post",
-    "yes", "yeah", "yep", "ok", "okay", "okey", "confirm", "confirmed", "correct", "right", "sure", "go",
-    "aamaa", "aama", "amaa", "aamam", "sari", "seri", "podu", "pannunga", "pannu", "ama",
-    "हाँ", "हां", "हा", "जी", "ठीक", "सही", "करो", "कर", "दो", "कीजिए", "हाँजी", "ஆமா", "ஆமாம்", "சரி", "போடு",
-    "போடுங்க", "பண்ணுங்க", "podunga", "go-ahead", "proceed",
+    "haan", "han", "haanji", "theek", "thik", "karo", "yes", "yeah", "yep", "ok", "okay", "okey", "correct",
+    "aamaa", "aama", "amaa", "aamam", "sari", "seri", "podu", "podunga", "pannunga", "pannu", "proceed",
+    "हाँ", "हां", "हाँजी", "ठीक", "करो", "कीजिए", "करिए", "ஆமா", "ஆமாம்", "சரி", "போடு", "போடுங்க", "பண்ணுங்க",
 }
+# Weak words: count only together with a strong one ("जी" alone was a mis-heard "नहीं" in noise).
+_WEAK_AFFIRM = {"ji", "जी", "do", "दो", "kar", "कर", "go", "ahead", "sure", "right", "sahi", "सही", "post", "ha", "हा",
+                "confirm", "confirmed", "save"}
+_AFFIRM_PHRASES = ("kar do", "कर दो", "go ahead", "theek hai", "ठीक है", "save karo", "post karo")
+# Questions are never confirmations ("Confirm karoon?" was the agent's own words, mis-transcribed as the user's).
+_QUESTION = {"karoon", "karu", "kya", "pannalama", "pannalaama", "should", "shall", "क्या", "करूं", "करूँ"}
 _NEGATE = {
     "nahi", "nahin", "nai", "na", "mat", "galat", "ruko", "cancel", "no", "nope", "wrong", "stop", "wait", "dont",
     "don't", "not", "illa", "illai", "venaam", "venam", "vendaam", "thappu", "iru",
@@ -490,16 +495,23 @@ _NEGATE = {
 }
 
 
-def is_affirmative(text: str | None) -> bool:
-    """Server-side check that the user's words are a clear YES and contain no negation."""
+def is_affirmative(text: str | None, echo_of: str | None = None) -> bool:
+    """Server-side check that the user's words are a clear YES: a strong affirmative, no negation, not a question,
+    and not an echo of the agent's own last sentence."""
     if not text:
         return False
     import re
 
-    clean = text.lower().replace("\u0964", " ").replace("\u0965", " ")  # Devanagari danda
+    clean = text.lower().replace("\u0964", " ").replace("\u0965", " ")
+    if "?" in clean:
+        return False
     words = re.findall(r"[\w\u0900-\u0963\u0966-\u097F\u0B80-\u0BFF']+", clean)
-    if not words:
+    if not words or any(w in _NEGATE for w in words) or any(w in _QUESTION for w in words):
         return False
-    if any(w in _NEGATE for w in words):
-        return False
-    return any(w in _AFFIRM for w in words)
+    if echo_of:
+        norm = " ".join(words)
+        agent = " ".join(re.findall(r"[\w\u0900-\u0963\u0966-\u097F\u0B80-\u0BFF']+", echo_of.lower()))
+        if len(norm) >= 6 and norm in agent:
+            return False
+    joined = " ".join(words)
+    return any(w in _AFFIRM for w in words) or any(p in joined for p in _AFFIRM_PHRASES)

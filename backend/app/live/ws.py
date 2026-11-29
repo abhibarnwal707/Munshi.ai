@@ -179,6 +179,7 @@ async def live(ws: WebSocket, site: str = "PNQ-B", lang: str | None = None, ptt:
                     agent_speaking = True
                 final = not ev.partial
                 if final:
+                    st.last_agent_turn = ev.output_transcription.text
                     bus.publish("agent_turn", session_id=sid, site=st.site_code, text=ev.output_transcription.text)
                 await send_json({"type": "transcript", "role": "agent", "text": ev.output_transcription.text,
                                  "partial": not final})

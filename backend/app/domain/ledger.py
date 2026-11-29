@@ -408,7 +408,7 @@ def _has_negation(text: str) -> bool:
 
 
 def _check_confirmation(confirmation_text: str | None, user_transcript: str | None, tapped: bool,
-                        policy: Policy) -> None:
+                        policy: Policy, agent_last: str | None = None) -> None:
     """The USER's own words (server-side transcript) must be a clear yes; the model's words must not be a no.
     Without a transcript requirement (text tests), the model's words must be a yes."""
     if tapped:
@@ -421,7 +421,7 @@ def _check_confirmation(confirmation_text: str | None, user_transcript: str | No
             raise CommitRejected("no_voice_confirmation", "I did not hear your confirmation. Please say yes.",
                                  "Aapka 'haan' sunai nahi diya. Dobara boliye.",
                                  "Ungal 'aamaa' kekkala. Thirumba sollunga.")
-        if not is_affirmative(user_transcript):
+        if not is_affirmative(user_transcript, echo_of=agent_last):
             raise CommitRejected("transcript_not_affirmative", "Your words were not a clear yes. Not saved.",
                                  "Aapne saaf haan nahi bola. Entry save nahi hui.",
                                  "Neenga theliva aamaa sollala. Save aagala.")
@@ -475,7 +475,8 @@ def _parse_ids(draft_ids: str) -> list[tuple[str, int]]:
 
 async def commit_entry(db: AsyncSession, *, draft_id: str, session_id: str, confirmation_text: str | None,
                        user_transcript: str | None = None, tapped: bool = False, geo: dict[str, Any] | None = None,
-                       created_by_id: int | None = None, policy: Policy = Policy()) -> dict[str, Any]:
+                       created_by_id: int | None = None, policy: Policy = Policy(),
+                       agent_last: str | None = None) -> dict[str, Any]:
     """Post one or several drafts ("D-12", "D-12,D-13", "all"). One confirmation covers the whole read-back."""
     try:
         if draft_id.strip().lower() in ("all", "*"):
@@ -497,7 +498,7 @@ async def commit_entry(db: AsyncSession, *, draft_id: str, session_id: str, conf
                 grns.append(g)
             elif kind not in ("A", "E"):
                 raise _bad_draft()
-        _check_confirmation(confirmation_text, user_transcript, tapped, policy)
+        _check_confirmation(confirmation_text, user_transcript, tapped, policy, agent_last)
         _check_no_conflicting_numbers(user_transcript, grns, tapped)
         results = []
         for kind, num in ids:
