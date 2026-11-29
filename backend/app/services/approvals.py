@@ -34,18 +34,20 @@ def _publish_pubsub(payload: dict[str, Any]) -> None:
         log.warning("pubsub publish failed: %s", e)
 
 
-async def request(delivery_id: int, site_code: str, session_id: str) -> None:
-    payload = {"kind": "approval_requested", "delivery_id": delivery_id, "site": site_code, "session_id": session_id}
-    bus.publish("approval_requested", delivery_id=delivery_id, site=site_code, session_id=session_id)
+async def request(grn_id: int, site_code: str, session_id: str) -> None:
+    payload = {"kind": "approval_requested", "grn_id": grn_id, "site": site_code, "session_id": session_id}
+    bus.publish("approval_requested", grn_id=grn_id, delivery_id=grn_id, site=site_code, session_id=session_id)
     await asyncio.to_thread(_publish_pubsub, payload)
 
 
-async def decide(delivery_id: int, decision: str, by: str, note: str | None) -> dict[str, Any]:
+async def decide(approval_id: int, decision: str, by: str, note: str | None, by_id: int | None = None) -> dict[str, Any]:
     async with session_factory()() as db:
-        r = await ledger.decide_approval(db, delivery_id=delivery_id, decision=decision, by=by, note=note)
+        r = await ledger.decide_approval(db, approval_id=approval_id, decision=decision, by=by, by_id=by_id, note=note)
     if not r.get("ok"):
         return r
-    bus.publish("human_decision", delivery_id=delivery_id, grn_no=r["grn_no"], decision=decision, by=by, note=note)
+    delivery_id = r["grn_id"]
+    bus.publish("human_decision", delivery_id=delivery_id, grn_id=delivery_id, grn_no=r["grn_no"], decision=decision,
+                by=by, note=note)
     bus.publish("ledger_changed")
     await asyncio.to_thread(_publish_pubsub, {"kind": "approval_decided", **r})
     for st in SESSIONS.values():

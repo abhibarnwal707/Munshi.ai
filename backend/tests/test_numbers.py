@@ -121,3 +121,14 @@ def test_thousand_separators() -> None:
     assert final_quantity("बालाजी का ट्रक आया है 7,500 ईंट, चालान नंबर 9045") == Decimal(7500)
     assert final_quantity("1,00,000 rupaye") == Decimal(100000)
     assert final_digits("बालाजी का ट्रक आया है 7,500 ईंट, चालान नंबर 9045") == "9045"
+
+
+@pytest.mark.parametrize(("text", "multi"), [
+    ("Ambuja ka 380 bag cement, challan 4 4 1 7, aur UltraTech ka 250 bag PPC, challan 6 6 2 0.", True),
+    ("Ambuja 380 bag aur UltraTech 250 bag", True),
+    ("Ambuja ka truck aaya, 400 bag… nahi nahi, 380 bag. Challan 4417", False),
+    ("Tata 3 ton 12 mm", False),
+])
+def test_multiple_entries(text: str, multi: bool) -> None:
+    from app.domain.numbers import mentions_multiple_entries
+    assert mentions_multiple_entries(text) is multi

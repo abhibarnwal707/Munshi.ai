@@ -1,13 +1,13 @@
-"""Transaction layer: match -> draft -> (read-back) -> guarded commit -> posted; undo; PM decisions.
+"""Transaction layer v2: match -> draft GRN(s) -> read-back -> guarded commit -> posted; undo; PM approvals.
 
-State machine (server-side, never the model's judgment):
+    match_delivery ─▶ draft GRN (header + lines) in the session BASKET
+        · same vendor and (same challan or same items) as an open draft => it is a CORRECTION: replace that draft
+        · otherwise it is ANOTHER delivery: add to the basket (several trucks / vendors in one breath)
+    commit_entry("D-12" | "D-12,D-13" | "all") ─▶ affirmative user words + no conflicting numbers ─▶ posted
+    posted ──(undo_last within the window, same supervisor)──▶ reversed (+ compensating ledger rows)
+    posted + approval-type exceptions ─▶ approvals row (pending, assigned to the site PM) ─▶ approved | rejected
 
-    match_delivery ─▶ draft ──(commit_entry: affirmative words AND affirmative user transcript, or tap)──▶ posted
-                        └──(new match in same session / cancel)──▶ discarded
-    posted ──(undo_last within UNDO window, same supervisor)──▶ reversed  (+ compensating ledger rows)
-    posted + approval exceptions ─▶ approval_status=pending ─▶ approved | rejected(payment_hold)
-
-Every public function returns a JSON-friendly dict, because tools hand it straight to the model and the UI.
+Every public function returns a JSON-friendly dict (tools hand it straight to the model and the UI).
 """
 
 from __future__ import annotations
@@ -24,29 +24,39 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain import matching
 from app.domain.models import (
+    GRN,
+    Approval,
     Attendance,
+    AuditEvent,
     CashLedger,
-    Delivery,
     Draft,
     ExceptionRecord,
+    GRNLine,
     InventoryLedger,
     Item,
     POLine,
+    POSchedule,
     PurchaseOrder,
     RateContract,
     Site,
-    StockParam,
+    User,
     Vendor,
     Worker,
 )
-from app.domain.numbers import digits_readback, digits_spaced, final_digits, quantity_with_confidence
+from app.domain.numbers import (
+    digits_readback,
+    digits_spaced,
+    final_digits,
+    mentions_multiple_entries,
+    quantity_with_confidence,
+)
 from app.domain.rules import (
     ChallanView,
     ExceptionType,
     NextAction,
     POLineView,
     RuleInput,
-    evaluate,
+    evaluate_grn,
     is_affirmative,
 )
 from app.domain.units import UnitError, canonical_uom, to_base
@@ -81,10 +91,10 @@ def _aware(dt: datetime | None) -> datetime | None:
     return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
-def _n(v: Decimal | None) -> int | float | None:
+def _n(v: Decimal | float | int | None) -> int | float | None:
     if v is None:
         return None
-    v = Decimal(v)
+    v = Decimal(str(v))
     return int(v) if v == v.to_integral_value() else float(v)
 
 
@@ -92,14 +102,42 @@ def _ents(rows: list[Vendor] | list[Item] | list[Worker]) -> list[matching.Entit
     return [matching.Entity(r.id, r.name, tuple(r.aliases or ())) for r in rows]
 
 
-# --------------------------------------------------------------------------- lookups
+def _bad_draft() -> CommitRejected:
+    return CommitRejected("bad_draft", "Unknown draft.", "Ye entry nahi mili.", "Indha entry illa.")
+
+
+# --------------------------------------------------------------------------- lookups, users, audit
 
 
 async def get_site(db: AsyncSession, code_or_id: str | int) -> Site:
     q = select(Site).where(Site.id == code_or_id) if isinstance(code_or_id, int) else \
         select(Site).where(Site.code == code_or_id)
-    site = (await db.execute(q)).scalar_one()
-    return site
+    return (await db.execute(q)).scalar_one()
+
+
+async def get_or_create_user(db: AsyncSession, name: str, role: str, site_id: int | None,
+                             language: str = "hi") -> User:
+    name = " ".join(name.split()).strip()[:64] or "Supervisor"
+    u = (await db.execute(select(User).where(func.lower(User.name) == name.lower(), User.role == role))
+         ).scalars().first()
+    if u is None:
+        u = User(name=name, role=role, site_id=site_id, language=language)
+        db.add(u)
+        await db.flush()
+        await audit(db, site_id, name, "user_created", "user", u.id, f"New {role} {name}")
+    return u
+
+
+async def site_pm(db: AsyncSession, site_id: int) -> str:
+    u = (await db.execute(select(User).where(User.site_id == site_id, User.role == "pm", User.active.is_(True))
+                          .order_by(User.id))).scalars().first()
+    return u.name if u else "Project Manager"
+
+
+async def audit(db: AsyncSession, site_id: int | None, actor: str, action: str, entity: str, entity_id: int | None,
+                summary: str, **details: Any) -> None:
+    db.add(AuditEvent(site_id=site_id, actor=actor, action=action, entity=entity, entity_id=entity_id,
+                      summary=summary, details=details))
 
 
 async def _open_po_lines(db: AsyncSession, site_id: int, vendor_id: int | None = None
@@ -109,24 +147,36 @@ async def _open_po_lines(db: AsyncSession, site_id: int, vendor_id: int | None =
                 POLine.qty_received < POLine.qty_ordered))
     if vendor_id is not None:
         q = q.where(PurchaseOrder.vendor_id == vendor_id)
-    return [(r[0], r[1]) for r in (await db.execute(q)).all()]
+    return [(r[0], r[1]) for r in (await db.execute(q.order_by(PurchaseOrder.created_at))).all()]
+
+
+async def due_schedule(db: AsyncSession, po_line_id: int, day: date | None = None) -> POSchedule | None:
+    """Earliest instalment due on or before `day` that is not yet fulfilled (what this truck should bring)."""
+    day = day or date.today()
+    return (await db.execute(select(POSchedule).where(POSchedule.po_line_id == po_line_id,
+                                                      POSchedule.status != "fulfilled", POSchedule.due_date <= day)
+                             .order_by(POSchedule.due_date, POSchedule.id))).scalars().first()
 
 
 async def stock_status(db: AsyncSession, site_id: int, item_id: int) -> dict[str, Any] | None:
-    sp = (await db.execute(select(StockParam).where(StockParam.site_id == site_id, StockParam.item_id == item_id))
-          ).scalar_one_or_none()
-    if sp is None:
-        return None
-    moved = (await db.execute(select(func.coalesce(func.sum(InventoryLedger.delta), 0)).where(
+    """Stock from the append-only ledger (opening + receipts - issues); daily use = issues over the last 14 days."""
+    has_rows = (await db.execute(select(func.count(InventoryLedger.id)).where(
         InventoryLedger.site_id == site_id, InventoryLedger.item_id == item_id))).scalar_one()
-    stock = Decimal(sp.opening_stock) + Decimal(moved)
-    days = (stock / Decimal(sp.avg_daily_use)) if sp.avg_daily_use else None
-    return {"stock": _n(stock), "avg_daily_use": _n(sp.avg_daily_use),
-            "days_left": round(float(days), 1) if days is not None else None,
-            "low": days is not None and days < 4}
+    if not has_rows:
+        return None
+    stock = Decimal((await db.execute(select(func.coalesce(func.sum(InventoryLedger.delta), 0)).where(
+        InventoryLedger.site_id == site_id, InventoryLedger.item_id == item_id))).scalar_one())
+    since = _now() - timedelta(days=14)
+    issued = (await db.execute(select(func.coalesce(func.sum(InventoryLedger.delta), 0)).where(
+        InventoryLedger.site_id == site_id, InventoryLedger.item_id == item_id, InventoryLedger.ref_type == "issue",
+        InventoryLedger.created_at >= since))).scalar_one()
+    avg = -Decimal(issued) / 14
+    days = (stock / avg) if avg > 0 else None
+    return {"stock": _n(stock.quantize(Decimal("0.001"))), "avg_daily_use": _n(avg.quantize(Decimal("0.1"))),
+            "days_left": round(float(days), 1) if days is not None else None, "low": days is not None and days < 4}
 
 
-# --------------------------------------------------------------------------- match -> draft
+# --------------------------------------------------------------------------- match -> draft GRN
 
 
 def _item_compatible(text: str | None, item_id: int, items: list[matching.Entity]) -> bool | None:
@@ -139,167 +189,228 @@ def _item_compatible(text: str | None, item_id: int, items: list[matching.Entity
     return item_id in near
 
 
-def _challan_view(challan: dict[str, Any] | None, item: Item | None, items: list[matching.Entity]
-                  ) -> tuple[ChallanView | None, dict[str, Any] | None]:
-    """Turn the vision JSON into a ChallanView in the item's base uom."""
+def _challan_view(challan: dict[str, Any] | None, item: Item | None, items: list[matching.Entity]) -> ChallanView | None:
+    """The vision JSON's line for this item, converted to the item's base uom."""
     if not challan:
-        return None, None
+        return None
     lines = challan.get("lines") or []
     line: dict[str, Any] | None = None
     if item is not None:
-        for ln in lines:
-            if _item_compatible(ln.get("item"), item.id, items) is True:
-                line = ln
-                break
-    if line is None and lines:
+        line = next((ln for ln in lines if _item_compatible(ln.get("item"), item.id, items) is True), None)
+    if line is None and len(lines) == 1:
         line = lines[0]
     qty = rate = None
     same: bool | None = None
     if line and item is not None:
-        try:
+        with contextlib.suppress(UnitError, ArithmeticError):
             if line.get("qty") is not None:
                 qty = to_base(Decimal(str(line["qty"])), line.get("uom"), item.uom, category=item.category)
-        except UnitError:
-            qty = None
         if line.get("rate") is not None:
             rate = Decimal(str(line["rate"]))
             if line.get("uom") and canonical_uom(line.get("uom")) not in (None, item.uom):
-                with contextlib.suppress(UnitError):  # rate per ton -> per kg etc.
+                with contextlib.suppress(UnitError, ArithmeticError):
                     rate = rate / to_base(Decimal(1), line.get("uom"), item.uom, category=item.category)
         same = _item_compatible(line.get("item"), item.id, items)
-    view = ChallanView(challan_no=(str(challan.get("challan_no")) if challan.get("challan_no") else None),
+    return ChallanView(challan_no=(str(challan.get("challan_no")) if challan.get("challan_no") else None),
                        qty=qty, item_same_as_spoken=same, item_text=(line or {}).get("item"), rate=rate,
                        truck_no=challan.get("truck_no"), confidence=challan.get("confidence"))
-    return view, line
+
+
+async def _suspected_duplicate(db: AsyncSession, site_id: int, vendor_id: int, item_id: int, qty: Decimal,
+                               truck: str | None, challan_no: str) -> dict[str, Any] | None:
+    """Same vendor + item + quantity (+ same truck if known) within 24 h (3 h if no truck) under a NEW challan."""
+    since = _now() - timedelta(hours=24 if truck else 3)
+    rows = (await db.execute(
+        select(GRN, GRNLine).join(GRNLine, GRNLine.grn_id == GRN.id)
+        .where(GRN.site_id == site_id, GRN.vendor_id == vendor_id, GRN.status == "posted", GRN.posted_at >= since,
+               GRNLine.item_id == item_id, GRN.challan_no != challan_no)
+        .order_by(GRN.posted_at.desc()))).all()
+    plate = matching.normalise_plate(truck) if truck else ""
+    for g, ln in rows:
+        if Decimal(ln.qty_accepted) != qty:
+            continue
+        if plate and matching.normalise_plate(g.truck_no) != plate:
+            continue
+        age = (_now() - (_aware(g.posted_at) or _now())).total_seconds() / 3600
+        return {"grn_no": g.grn_no, "challan_no": g.challan_no, "truck_no": g.truck_no or "—", "qty": _n(qty),
+                "hours_ago": round(age, 1)}
+    return None
 
 
 async def match_delivery(
-    db: AsyncSession, *, site_id: int, session_id: str, created_by: str,
-    vendor: str | None, item: str | None, qty: float | Decimal | None, uom: str | None, challan_no: str | None,
+    db: AsyncSession, *, site_id: int, session_id: str, created_by: str, vendor: str | None,
+    challan_no: str | None, lines: list[dict[str, Any]] | None = None,
+    item: str | None = None, qty: float | Decimal | None = None, uom: str | None = None,
     transcript: str | None = None, model_confidence: float | None = None, challan: dict[str, Any] | None = None,
     truck_no_photo: str | None = None, photo_id: str | None = None, qty_confirmed: bool = False,
-    challan_confirmed: bool = False, policy: Policy = Policy(),
+    challan_confirmed: bool = False, created_by_id: int | None = None, policy: Policy = Policy(),
 ) -> dict[str, Any]:
+    """Verify one delivery (one vendor + one challan, one or more item lines) and create/replace its draft GRN."""
+    if not lines:
+        lines = [{"item": item, "qty": qty, "uom": uom}]
     vendors = list((await db.execute(select(Vendor))).scalars())
     items = list((await db.execute(select(Item))).scalars())
     v_ents, i_ents = _ents(vendors), _ents(items)
-
     vm = matching.match(vendor, v_ents)
-    im = matching.match(item, i_ents)
-    item_inferred = False
-    # Use the vendor's open POs to resolve or infer the item ("Ambuja ka 380 bag" -> Cement OPC 53).
-    if vm.matched and vm.best is not None and not im.matched:
-        po_items = {pl.item_id for pl, _ in await _open_po_lines(db, site_id, vm.best.id)}
-        cand_ids = {c.id for c in im.candidates if c.score >= matching.MATCH_THRESHOLD - 10} if item else po_items
-        hits = po_items & cand_ids
-        if len(hits) == 1:
-            iid = hits.pop()
-            it = next(i for i in items if i.id == iid)
-            im = matching.MatchOutcome(matching.Candidate(it.id, it.name, 100.0),
-                                       (matching.Candidate(it.id, it.name, 100.0),), False)
-            item_inferred = item is None or not item.strip()
-
     v_row = next((v for v in vendors if vm.best and v.id == vm.best.id), None) if vm.matched else None
-    i_row = next((i for i in items if im.best and i.id == im.best.id), None) if im.matched else None
-
-    q_raw = Decimal(str(qty)) if qty is not None else None
-    q_base: Decimal | None = None
-    unit_error = None
-    if q_raw is not None and i_row is not None:
-        try:
-            q_base = to_base(q_raw, uom, i_row.uom, category=i_row.category)
-        except UnitError as e:
-            unit_error = str(e)
-    elif q_raw is not None:
-        q_base = q_raw
-
     challan_no = "".join(ch for ch in (challan_no or "") if ch.isalnum()) or None
-    cview, _ = _challan_view(challan, i_row, i_ents)
+    open_lines = await _open_po_lines(db, site_id, v_row.id) if v_row else []
+    po_items = {pl.item_id for pl, _ in open_lines}
+    truck = (challan or {}).get("truck_no") or truck_no_photo
 
-    po_view = None
-    po_line_row: POLine | None = None
-    po_no = None
-    max_rate = None
-    if v_row and i_row:
-        lines = [(pl, po) for pl, po in await _open_po_lines(db, site_id, v_row.id) if pl.item_id == i_row.id]
-        today = date.today()
-        lines.sort(key=lambda t: (t[0].scheduled_date != today, t[0].id))
-        if lines:
-            po_line_row, po = lines[0]
-            po_no = po.po_no
-            po_view = POLineView(po.po_no, po_line_row.id, Decimal(po_line_row.qty_ordered),
-                                 Decimal(po_line_row.qty_received), Decimal(po_line_row.rate),
-                                 Decimal(po_line_row.tolerance_pct),
-                                 Decimal(po_line_row.scheduled_qty) if po_line_row.scheduled_qty is not None else None)
-        rc = (await db.execute(select(RateContract).where(RateContract.vendor_id == v_row.id,
-                                                          RateContract.item_id == i_row.id))).scalars().first()
-        max_rate = Decimal(rc.max_rate) if rc else None
-
-    dup_grn = None
+    dup_info = None
     if v_row and challan_no:
-        d = (await db.execute(select(Delivery).where(Delivery.posted_key == f"{v_row.id}:{challan_no}"))
-             ).scalar_one_or_none()
-        dup_grn = str(d.grn_no) if d else None
+        d = (await db.execute(select(GRN).where(GRN.posted_key == f"{v_row.id}:{challan_no}"))).scalar_one_or_none()
+        if d:
+            dup_info = {"grn_no": d.grn_no, "date": (_aware(d.posted_at) or _now()).strftime("%d %b %H:%M"),
+                        "by": d.created_by}
 
-    inp = RuleInput(vendor=vm, item=im, qty=q_base, uom=i_row.uom if i_row else (uom or ""),
-                    challan_no=challan_no, qty_spoken_raw=q_raw, unit_error=unit_error,
-                    model_confidence=model_confidence, transcript=transcript, challan=cview,
-                    truck_no_photo=truck_no_photo, po_line=po_view, max_rate=max_rate, duplicate_of_grn=dup_grn,
-                    qty_confirmed=qty_confirmed, challan_confirmed=challan_confirmed,
-                    shortage_auto_accept_inr=policy.shortage_auto_accept_inr)
-    ev = evaluate(inp)
+    single = len(lines) == 1 and not (transcript and mentions_multiple_entries(transcript))
+    built: list[dict[str, Any]] = []
+    inputs: list[RuleInput] = []
+    for ln in lines:
+        im = matching.match(ln.get("item"), i_ents)
+        inferred = False
+        if v_row and not im.matched:  # resolve "cement" / infer the item from this vendor's open POs
+            cand = {c.id for c in im.candidates if c.score >= matching.MATCH_THRESHOLD - 10} if ln.get("item") \
+                else po_items
+            hits = po_items & cand
+            if len(hits) == 1:
+                iid = hits.pop()
+                it0 = next(i for i in items if i.id == iid)
+                im = matching.MatchOutcome(matching.Candidate(it0.id, it0.name, 100.0),
+                                           (matching.Candidate(it0.id, it0.name, 100.0),), False)
+                inferred = not (ln.get("item") or "").strip()
+        i_row = next((i for i in items if im.best and i.id == im.best.id), None) if im.matched else None
+        q_raw = Decimal(str(ln["qty"])) if ln.get("qty") not in (None, "") else None
+        q_base, unit_error = q_raw, None
+        if q_raw is not None and i_row is not None:
+            try:
+                q_base = to_base(q_raw, ln.get("uom"), i_row.uom, category=i_row.category)
+            except UnitError as e:
+                unit_error = str(e)
+        cview = _challan_view(challan, i_row, i_ents)
+        po_view, pl_row, po_no, sched, max_rate = None, None, None, None, None
+        if v_row and i_row:
+            cands = [(pl, po) for pl, po in open_lines if pl.item_id == i_row.id]
+            if cands:
+                pl_row, po = cands[0]
+                po_no = po.po_no
+                sched = await due_schedule(db, pl_row.id)
+                remaining = (Decimal(sched.qty) - Decimal(sched.qty_received)) if sched else None
+                po_view = POLineView(po.po_no, pl_row.id, Decimal(pl_row.qty_ordered), Decimal(pl_row.qty_received),
+                                     Decimal(pl_row.rate), Decimal(pl_row.tolerance_pct), remaining)
+            rc = (await db.execute(select(RateContract).where(RateContract.vendor_id == v_row.id,
+                                                              RateContract.item_id == i_row.id))).scalars().first()
+            max_rate = Decimal(rc.max_rate) if rc else None
+        suspect = None
+        if v_row and i_row and q_base is not None and challan_no and not dup_info:
+            suspect = await _suspected_duplicate(db, site_id, v_row.id, i_row.id, q_base, truck, challan_no)
+        inputs.append(RuleInput(
+            vendor=vm, item=im, qty=q_base, uom=i_row.uom if i_row else (ln.get("uom") or ""), challan_no=challan_no,
+            qty_spoken_raw=q_raw, unit_error=unit_error, model_confidence=model_confidence,
+            transcript=transcript if single else None, challan=cview, truck_no_photo=truck_no_photo,
+            po_line=po_view, max_rate=max_rate, duplicate_of_grn=str(dup_info["grn_no"]) if dup_info else None,
+            duplicate_info=dup_info, suspected_duplicate_of=suspect, qty_confirmed=qty_confirmed,
+            challan_confirmed=challan_confirmed, shortage_auto_accept_inr=policy.shortage_auto_accept_inr))
+        built.append({"item_row": i_row, "pl_row": pl_row, "sched": sched, "q_raw": q_raw, "q_base": q_base,
+                      "uom_spoken": ln.get("uom"), "cview": cview, "po_no": po_no, "po_view": po_view,
+                      "inferred": inferred, "rate": (cview.rate if cview and cview.rate else
+                                                     (po_view.rate if po_view else None))})
 
+    ev = evaluate_grn(inputs)
+    rb_lines = []
+    for i, b in enumerate(built, start=1):
+        it, pv = b["item_row"], b["po_view"]
+        rb_lines.append({
+            "line_no": i, "item": it.name if it else None, "item_inferred_from_po": b["inferred"],
+            "qty": _n(b["q_base"]), "uom": it.uom if it else b["uom_spoken"],
+            "qty_as_spoken": (f"{_n(b['q_raw'])} {b['uom_spoken']}" if b["q_raw"] is not None and b["uom_spoken"]
+                              and it and canonical_uom(b["uom_spoken"]) != it.uom else None),
+            "po_no": b["po_no"], "po_open_qty": _n(pv.open_qty) if pv else None,
+            "po_expected_today": _n(pv.scheduled_qty) if pv else None,
+            "challan_qty": _n(b["cview"].qty) if b["cview"] else None,
+            "rate": _n(b["rate"]),
+        })
+    first = rb_lines[0]
     readback: dict[str, Any] = {
-        "vendor": v_row.name if v_row else None,
-        "item": i_row.name if i_row else None,
-        "item_inferred_from_po": item_inferred,
-        "qty": _n(q_base), "uom": inp.uom,
-        "qty_as_spoken": f"{_n(q_raw)} {uom}" if q_raw is not None and uom and canonical_uom(uom) != inp.uom else None,
-        "po_no": po_no,
-        "po_open_qty": _n(po_view.open_qty) if po_view else None,
-        "po_expected_today": _n(po_view.scheduled_qty) if po_view else None,
-        "challan_qty": _n(cview.qty) if cview else None,
-        "challan_no": challan_no,
+        "vendor": v_row.name if v_row else None, "challan_no": challan_no,
         "challan_digits": digits_spaced(challan_no) if challan_no else None,
         "challan_words_hi": digits_readback(challan_no, "hi") if challan_no else None,
         "challan_words_ta": digits_readback(challan_no, "ta") if challan_no else None,
         "challan_words_en": digits_readback(challan_no, "en") if challan_no else None,
-        "needs_pm": ev.next_action == NextAction.POST_WITH_APPROVAL,
+        "truck_no": truck, "lines": rb_lines, "needs_pm": ev.next_action == NextAction.POST_WITH_APPROVAL,
+        # single-line convenience (UI + eval back-compat)
+        "item": first["item"], "qty": first["qty"], "uom": first["uom"], "po_no": first["po_no"],
+        "po_open_qty": first["po_open_qty"], "po_expected_today": first["po_expected_today"],
+        "challan_qty": first["challan_qty"], "qty_as_spoken": first["qty_as_spoken"],
+        "item_inferred_from_po": first["item_inferred_from_po"],
     }
     out: dict[str, Any] = {"ok": True, **ev.as_dict(), "readback": readback,
-                           "candidates": {"vendor": [c.__dict__ for c in vm.candidates[:2]],
-                                          "item": [c.__dict__ for c in im.candidates[:2]]}}
-    if dup_grn:
-        out["original_grn"] = dup_grn
+                           "candidates": {"vendor": [c.__dict__ for c in vm.candidates[:2]]}}
+    if dup_info:
+        out["original_grn"] = str(dup_info["grn_no"])
+        await audit(db, site_id, created_by, "duplicate_blocked", "grn", None,
+                    f"Blocked re-entry of challan {challan_no} ({v_row.name if v_row else vendor}); "
+                    f"original GRN {dup_info['grn_no']} on {dup_info['date']} by {dup_info['by']}", **dup_info)
 
-    if ev.next_action in (NextAction.PROCEED, NextAction.POST_WITH_APPROVAL) and v_row and i_row and q_base \
-            and challan_no:
-        for old in (await db.execute(select(Delivery).where(Delivery.session_id == session_id,
-                                                            Delivery.status == "draft"))).scalars():
-            old.status = "discarded"
-        d = Delivery(site_id=site_id, vendor_id=v_row.id, item_id=i_row.id,
-                     po_line_id=po_line_row.id if po_line_row else None, challan_no=challan_no,
-                     truck_no=(cview.truck_no if cview else None) or truck_no_photo, photo_id=photo_id,
-                     status="draft", session_id=session_id, created_by=created_by, uom=i_row.uom,
-                     qty_spoken=q_base, qty_challan=cview.qty if cview else None,
-                     qty_po_open=po_view.open_qty if po_view else None, qty_accepted=q_base,
-                     rate=(cview.rate if cview and cview.rate else (po_view.rate if po_view else None)),
-                     next_action=ev.next_action.name, readback=readback, evaluation=ev.as_dict(),
-                     evidence={"transcript_match": transcript, "photo_id": photo_id})
-        db.add(d)
+    postable = ev.next_action in (NextAction.PROCEED, NextAction.POST_WITH_APPROVAL)
+    if postable and v_row and challan_no and all(b["item_row"] and b["q_base"] for b in built):
+        item_ids = sorted(b["item_row"].id for b in built)
+        replaced = None
+        for old in (await db.execute(select(GRN).where(GRN.session_id == session_id, GRN.status == "draft"))).scalars():
+            old_items = sorted(r[0] for r in (await db.execute(
+                select(GRNLine.item_id).where(GRNLine.grn_id == old.id))).all())
+            if old.vendor_id == v_row.id and (old.challan_no == challan_no or old_items == item_ids):
+                old.status, replaced = "discarded", f"D-{old.id}"  # a correction of that draft
+        value = sum((Decimal(b["q_base"]) * Decimal(b["rate"] or 0) for b in built), Decimal(0))
+        g = GRN(site_id=site_id, vendor_id=v_row.id, po_id=built[0]["pl_row"].po_id if built[0]["pl_row"] else None,
+                challan_no=challan_no, truck_no=truck, photo_id=photo_id, status="draft", session_id=session_id,
+                created_by=created_by, created_by_id=created_by_id, next_action=ev.next_action.name,
+                readback=readback, evaluation=ev.as_dict(), value_inr=value.quantize(Decimal("0.01")),
+                evidence={"transcript_match": transcript, "photo_id": photo_id})
+        db.add(g)
         await db.flush()
-        out["draft_id"] = f"D-{d.id}"
+        for i, b in enumerate(built, start=1):
+            db.add(GRNLine(grn_id=g.id, line_no=i, item_id=b["item_row"].id,
+                           po_line_id=b["pl_row"].id if b["pl_row"] else None,
+                           schedule_id=b["sched"].id if b["sched"] else None, uom=b["item_row"].uom,
+                           qty_spoken=b["q_base"], qty_challan=b["cview"].qty if b["cview"] else None,
+                           qty_accepted=b["q_base"], rate=b["rate"]))
+        out["draft_id"] = f"D-{g.id}"
+        if replaced:
+            out["replaced_draft"] = replaced
+    out["basket"] = await basket(db, session_id)
     await db.commit()
+    return out
+
+
+async def basket(db: AsyncSession, session_id: str) -> list[dict[str, Any]]:
+    """Open drafts in this session (several deliveries can wait for one confirmation)."""
+    vendors = {v.id: v.name for v in (await db.execute(select(Vendor))).scalars()}
+    out = []
+    for g in (await db.execute(select(GRN).where(GRN.session_id == session_id, GRN.status == "draft")
+                               .order_by(GRN.id))).scalars():
+        out.append({"draft_id": f"D-{g.id}", "vendor": vendors.get(g.vendor_id), "challan_no": g.challan_no,
+                    "lines": [{"item": ln["item"], "qty": ln["qty"], "uom": ln["uom"]}
+                              for ln in g.readback.get("lines", [])],
+                    "next_action": g.next_action})
     return out
 
 
 # --------------------------------------------------------------------------- commit (improvement A)
 
 
+def _has_negation(text: str) -> bool:
+    from app.domain.rules import _NEGATE
+
+    return any(w.strip(".,!?।") in _NEGATE for w in text.lower().split())
+
+
 def _check_confirmation(confirmation_text: str | None, user_transcript: str | None, tapped: bool,
                         policy: Policy) -> None:
-    """Improvement A. The USER's own words (server-side transcript) must be a clear yes; the model's
-    confirmation_text must not contain a negation. Without a transcript (text tests), the model text must be a yes."""
+    """The USER's own words (server-side transcript) must be a clear yes; the model's words must not be a no.
+    Without a transcript requirement (text tests), the model's words must be a yes."""
     if tapped:
         return
     if confirmation_text and not is_affirmative(confirmation_text) and _has_negation(confirmation_text):
@@ -319,141 +430,210 @@ def _check_confirmation(confirmation_text: str | None, user_transcript: str | No
                              "Save karne se pehle saaf 'haan' chahiye.", "Save panna 'aamaa' sollunga.")
 
 
-def _has_negation(text: str) -> bool:
-    from app.domain.rules import _NEGATE
-
-    return any(w.strip(".,!?।") in _NEGATE for w in text.lower().split())
-
-
-def _check_no_conflicting_numbers(user_transcript: str | None, d: Delivery, tapped: bool) -> None:
-    """A 'yes' that carries a DIFFERENT number is a correction, not a confirmation ("haan... challan 2681")."""
-    if tapped or not user_transcript:
+def _check_no_conflicting_numbers(user_transcript: str | None, grns: list[GRN], tapped: bool) -> None:
+    """A 'yes' that carries a DIFFERENT number is a correction, not a confirmation ("theek hai... challan 2681")."""
+    if tapped or not user_transcript or not grns:
         return
+    challans = {g.challan_no for g in grns}
     digits = final_digits(user_transcript)
-    if digits and len(digits) >= 3 and digits != d.challan_no:
-        raise CommitRejected("conflicting_challan", f"You said challan {digits}, the entry has {d.challan_no}. Not saved.",
-                             f"Aapne challan {digits} bola, entry mein {d.challan_no} hai. Save nahi kiya.",
-                             f"Neenga challan {digits} sonneenga, entry-la {d.challan_no}. Save pannala.")
+    if digits and len(digits) >= 3 and digits not in challans:
+        lst = ", ".join(sorted(challans))
+        raise CommitRejected("conflicting_challan", f"You said challan {digits}; the entry has {lst}. Not saved.",
+                             f"Aapne challan {digits} bola, entry mein {lst} hai. Save nahi kiya.",
+                             f"Neenga challan {digits} sonneenga, entry-la {lst}. Save pannala.")
     q, confident = quantity_with_confidence(user_transcript)  # "kar do" is a verb, not 2: only unit-tagged counts
-    spoken = str((d.readback or {}).get("qty_as_spoken") or "")
-    if confident and q is not None and q not in (Decimal(d.qty_accepted), Decimal(d.qty_spoken)) \
-            and not spoken.startswith(f"{q.normalize():f} "):
-        raise CommitRejected("conflicting_qty", f"You said {q}, the entry has {d.qty_accepted}. Not saved.",
-                             f"Aapne {q} bola, entry mein {d.qty_accepted} hai. Save nahi kiya.",
-                             f"Neenga {q} sonneenga, entry-la {d.qty_accepted}. Save pannala.")
+    if not confident or q is None:
+        return
+    allowed: set[Decimal] = set()
+    spoken: list[str] = []
+    for g in grns:
+        for ln in g.readback.get("lines", []):
+            if ln.get("qty") is not None:
+                allowed.add(Decimal(str(ln["qty"])))
+            spoken.append(str(ln.get("qty_as_spoken") or ""))
+    if q not in allowed and not any(s.startswith(f"{q.normalize():f} ") for s in spoken):
+        raise CommitRejected("conflicting_qty", f"You said {q}; that is not in the entry. Not saved.",
+                             f"Aapne {q} bola, entry mein ye nahi hai. Save nahi kiya.",
+                             f"Neenga {q} sonneenga, entry-la idhu illa. Save pannala.")
 
 
-def _parse_draft_id(draft_id: str) -> tuple[str, int]:
-    try:
-        kind, num = draft_id.strip().upper().split("-", 1)
-        return kind, int(num)
-    except ValueError as e:
-        raise CommitRejected("bad_draft", "Unknown draft.", "Ye entry nahi mili.", "Indha entry illa.") from e
+def _parse_ids(draft_ids: str) -> list[tuple[str, int]]:
+    out = []
+    for part in draft_ids.replace(" ", ",").split(","):
+        part = part.strip().upper()
+        if not part:
+            continue
+        try:
+            kind, num = part.split("-", 1)
+            out.append((kind, int(num)))
+        except ValueError as e:
+            raise _bad_draft() from e
+    if not out:
+        raise _bad_draft()
+    return out
 
 
 async def commit_entry(db: AsyncSession, *, draft_id: str, session_id: str, confirmation_text: str | None,
-                       user_transcript: str | None = None, tapped: bool = False,
-                       geo: dict[str, Any] | None = None, policy: Policy = Policy()) -> dict[str, Any]:
+                       user_transcript: str | None = None, tapped: bool = False, geo: dict[str, Any] | None = None,
+                       created_by_id: int | None = None, policy: Policy = Policy()) -> dict[str, Any]:
+    """Post one or several drafts ("D-12", "D-12,D-13", "all"). One confirmation covers the whole read-back."""
     try:
-        kind, num = _parse_draft_id(draft_id)
-        if kind == "D":
-            return await _commit_delivery(db, num, session_id, confirmation_text, user_transcript, tapped, geo, policy)
-        if kind in ("A", "E"):
-            return await _commit_simple(db, num, session_id, confirmation_text, user_transcript, tapped, policy)
-        raise CommitRejected("bad_draft", "Unknown draft.", "Ye entry nahi mili.", "Indha entry illa.")
+        if draft_id.strip().lower() in ("all", "*"):
+            ids = [("D", g.id) for g in (await db.execute(select(GRN).where(
+                GRN.session_id == session_id, GRN.status == "draft").order_by(GRN.id))).scalars()]
+            ids += [("A" if d.kind == "attendance" else "E", d.id) for d in (await db.execute(select(Draft).where(
+                Draft.session_id == session_id, Draft.status == "draft"))).scalars()]
+            if not ids:
+                raise CommitRejected("nothing_to_commit", "Nothing is waiting to be saved.",
+                                     "Save karne ko kuch nahi hai.", "Save panna onnum illa.")
+        else:
+            ids = _parse_ids(draft_id)
+        grns: list[GRN] = []
+        for kind, num in ids:
+            if kind == "D":
+                g = await db.get(GRN, num)
+                if g is None or g.session_id != session_id:
+                    raise _bad_draft()
+                grns.append(g)
+            elif kind not in ("A", "E"):
+                raise _bad_draft()
+        _check_confirmation(confirmation_text, user_transcript, tapped, policy)
+        _check_no_conflicting_numbers(user_transcript, grns, tapped)
+        results = []
+        for kind, num in ids:
+            if kind == "D":
+                results.append(await _post_grn(db, num, session_id, confirmation_text, user_transcript, tapped, geo,
+                                               policy))
+            else:
+                results.append(await _commit_simple(db, num, session_id))
+        await db.commit()
+        if len(results) == 1:
+            return results[0]
+        return {"ok": True, "status": "posted", "count": len(results), "results": results,
+                "grn_nos": [r.get("grn_no") for r in results if r.get("grn_no")],
+                "pending_exceptions": sorted({t for r in results for t in r.get("pending_exceptions", [])})}
     except CommitRejected as r:
         await db.rollback()
         return r.as_dict()
 
 
-async def _commit_delivery(db: AsyncSession, did: int, session_id: str, confirmation_text: str | None,
-                           user_transcript: str | None, tapped: bool, geo: dict[str, Any] | None,
-                           policy: Policy) -> dict[str, Any]:
-    d = await db.get(Delivery, did)
-    if d is None or d.session_id != session_id:
-        raise CommitRejected("bad_draft", "Unknown draft.", "Ye entry nahi mili.", "Indha entry illa.")
-    if d.status != "draft":
-        raise CommitRejected(f"already_{d.status}", f"This entry is already {d.status}.",
-                             f"Ye entry pehle se {d.status} hai.", f"Indha entry already {d.status}.")
-    created = _aware(d.created_at)
+async def _post_grn(db: AsyncSession, gid: int, session_id: str, confirmation_text: str | None,
+                    user_transcript: str | None, tapped: bool, geo: dict[str, Any] | None,
+                    policy: Policy) -> dict[str, Any]:
+    g = await db.get(GRN, gid)
+    if g is None or g.session_id != session_id:
+        raise _bad_draft()
+    if g.status != "draft":
+        raise CommitRejected(f"already_{g.status}", f"Entry D-{gid} is already {g.status}.",
+                             f"Entry D-{gid} pehle se {g.status} hai.", f"Entry D-{gid} already {g.status}.")
+    created = _aware(g.created_at)
     if created and _now() - created > timedelta(seconds=policy.draft_stale_seconds):
-        d.status = "discarded"
+        g.status = "discarded"
         await db.commit()
         raise CommitRejected("stale", "That read-back is too old. Let's do it again.",
                              "Ye entry purani ho gayi, dobara bataiye.", "Indha entry pazhasu, thirumba sollunga.")
-    if d.next_action not in (NextAction.PROCEED.name, NextAction.POST_WITH_APPROVAL.name):
+    if g.next_action not in (NextAction.PROCEED.name, NextAction.POST_WITH_APPROVAL.name):
         raise CommitRejected("not_postable", "This entry cannot be posted.", "Ye entry post nahi ho sakti.",
                              "Indha entry post panna mudiyaadhu.")
-    _check_confirmation(confirmation_text, user_transcript, tapped, policy)
-    _check_no_conflicting_numbers(user_transcript, d, tapped)
 
-    grn = (await db.execute(select(func.max(Delivery.grn_no)))).scalar_one()
-    d.grn_no = max(int(grn or 0) + 1, FIRST_GRN_NO)
-    d.posted_key = f"{d.vendor_id}:{d.challan_no}"
-    d.status = "posted"
-    d.posted_at = _now()
-    d.evidence = {**(d.evidence or {}), "confirmation_text": confirmation_text, "confirm_transcript": user_transcript,
-                  "tapped": tapped, "geo": geo, "confirmed_at": d.posted_at.isoformat()}
-    db.add(InventoryLedger(site_id=d.site_id, item_id=d.item_id, delta=d.qty_accepted, ref_type="grn", ref_id=d.id))
-    if d.po_line_id:
-        pl = await db.get(POLine, d.po_line_id)
-        if pl:
-            pl.qty_received = Decimal(pl.qty_received) + Decimal(d.qty_accepted)
+    grn_max = (await db.execute(select(func.max(GRN.grn_no)))).scalar_one()
+    g.grn_no = max(int(grn_max or 0) + 1, FIRST_GRN_NO)
+    g.posted_key = f"{g.vendor_id}:{g.challan_no}"
+    g.status, g.posted_at = "posted", _now()
+    g.evidence = {**(g.evidence or {}), "confirmation_text": confirmation_text, "confirm_transcript": user_transcript,
+                  "tapped": tapped, "geo": geo, "confirmed_at": g.posted_at.isoformat()}
+    lines = list((await db.execute(select(GRNLine).where(GRNLine.grn_id == g.id).order_by(GRNLine.line_no))).scalars())
+    for ln in lines:
+        db.add(InventoryLedger(site_id=g.site_id, item_id=ln.item_id, delta=ln.qty_accepted, ref_type="grn",
+                               ref_id=g.id, note=f"GRN {g.grn_no}"))
+        if ln.po_line_id:
+            pl = await db.get(POLine, ln.po_line_id)
+            if pl:
+                pl.qty_received = Decimal(pl.qty_received) + Decimal(ln.qty_accepted)
+        if ln.schedule_id:
+            sc = await db.get(POSchedule, ln.schedule_id)
+            if sc:
+                sc.qty_received = Decimal(sc.qty_received) + Decimal(ln.qty_accepted)
+                sc.status = "fulfilled"  # one truck closes its instalment; any shortfall is a separate claim
 
-    pending = []
-    for exc in (d.evaluation or {}).get("exceptions", []):
+    pending: list[str] = []
+    value_at_risk = Decimal(0)
+    vendor = await db.get(Vendor, g.vendor_id)
+    for exc in (g.evaluation or {}).get("exceptions", []):
         auto = bool(exc.get("data", {}).get("auto_accepted"))
         if exc["next_action"] == NextAction.POST_WITH_APPROVAL.name or auto:
-            rec = ExceptionRecord(delivery_id=d.id, type=exc["type"], severity=exc["severity"], details=exc,
-                                  status="auto_accepted" if auto else "open")
-            db.add(rec)
+            db.add(ExceptionRecord(grn_id=g.id, line_no=exc.get("line_no"), type=exc["type"], severity=exc["severity"],
+                                   details=exc, status="auto_accepted" if auto else "open"))
             if not auto:
                 pending.append(exc["type"])
-            if exc["type"] == ExceptionType.SHORTAGE.value:
-                v = await db.get(Vendor, d.vendor_id)
-                if v:
-                    v.reliability_score = round(max(0.0, v.reliability_score - 0.05), 2)
-    d.approval_status = "pending" if pending else ("auto_accepted" if (d.evaluation or {}).get("auto_accepted")
+                value_at_risk += Decimal(str(exc.get("data", {}).get("value_inr") or 0))
+            if exc["type"] == ExceptionType.SHORTAGE.value and vendor:
+                vendor.reliability_score = round(max(0.0, vendor.reliability_score - 0.03), 2)
+    pending = sorted(set(pending))
+    g.approval_status = "pending" if pending else ("auto_accepted" if (g.evaluation or {}).get("auto_accepted")
                                                    else "none")
+    approval_id = None
+    if pending:
+        msgs = [e.get("message_en", "") for e in g.evaluation.get("exceptions", [])
+                if e["next_action"] == NextAction.POST_WITH_APPROVAL.name]
+        ap = Approval(grn_id=g.id, site_id=g.site_id, reasons=pending, summary=" ".join(msgs),
+                      value_at_risk_inr=value_at_risk, requested_by=g.created_by,
+                      assigned_to=await site_pm(db, g.site_id))
+        db.add(ap)
+        await db.flush()
+        approval_id = ap.id
+        await audit(db, g.site_id, g.created_by, "approval_requested", "approval", ap.id,
+                    f"GRN {g.grn_no}: {', '.join(pending)} sent to {ap.assigned_to}", grn_no=g.grn_no)
     try:
         await db.flush()
     except IntegrityError as e:
         await db.rollback()
         raise CommitRejected("duplicate", "This challan was just posted.", "Ye challan abhi post ho chuka hai.",
                              "Indha challan ippo thaan post aachu.") from e
-    stock = await stock_status(db, d.site_id, d.item_id)
-    await db.commit()
-    return {"ok": True, "status": "posted", "grn_no": d.grn_no, "delivery_id": d.id,
-            "approval_status": d.approval_status, "pending_exceptions": pending,
-            "undo_window_seconds": policy.undo_window_seconds, "stock": stock}
+    stock_info = []
+    for ln in lines:
+        st = await stock_status(db, g.site_id, ln.item_id)
+        if st:
+            it = await db.get(Item, ln.item_id)
+            stock_info.append({"item": it.name if it else "", "uom": ln.uom, **st})
+    await audit(db, g.site_id, g.created_by, "grn_posted", "grn", g.id,
+                f"GRN {g.grn_no} · {vendor.name if vendor else ''} · challan {g.challan_no} · "
+                + ", ".join(f"{_n(ln.qty_accepted)} {ln.uom}" for ln in lines)
+                + (f" · PM: {', '.join(pending)}" if pending else ""),
+                grn_no=g.grn_no, value_inr=_n(g.value_inr), confirmed_by_words=user_transcript, tapped=tapped)
+    low = [s for s in stock_info if s.get("low")]
+    return {"ok": True, "status": "posted", "grn_no": g.grn_no, "grn_id": g.id, "delivery_id": g.id,
+            "approval_status": g.approval_status, "approval_id": approval_id, "pending_exceptions": pending,
+            "undo_window_seconds": policy.undo_window_seconds,
+            "stock": low[0] if low else (stock_info[0] if stock_info else None), "stock_all": stock_info}
 
 
-async def _commit_simple(db: AsyncSession, did: int, session_id: str, confirmation_text: str | None,
-                         user_transcript: str | None, tapped: bool, policy: Policy) -> dict[str, Any]:
+async def _commit_simple(db: AsyncSession, did: int, session_id: str) -> dict[str, Any]:
     dr = await db.get(Draft, did)
     if dr is None or dr.session_id != session_id or dr.status != "draft":
-        raise CommitRejected("bad_draft", "Unknown draft.", "Ye entry nahi mili.", "Indha entry illa.")
-    _check_confirmation(confirmation_text, user_transcript, tapped, policy)
+        raise _bad_draft()
     p = dr.payload
     if dr.kind == "attendance":
         row: Attendance | CashLedger = Attendance(site_id=dr.site_id, day=date.fromisoformat(p["day"]),
-                                                  total=p["total"], role_counts=p["role_counts"],
-                                                  absent=p["absent"], session_id=session_id)
+                                                  total=p["total"], role_counts=p["role_counts"], absent=p["absent"],
+                                                  session_id=session_id, created_by=dr.created_by)
+        summary = f"Attendance {p['total']} present" + (f", absent: {', '.join(p['absent'])}" if p["absent"] else "")
     else:
         row = CashLedger(site_id=dr.site_id, amount=-Decimal(str(p["amount"])), category=p["category"],
-                         note=p.get("note", ""), photo_id=p.get("photo_id"), session_id=session_id)
+                         note=p.get("note", ""), photo_id=p.get("photo_id"), session_id=session_id,
+                         created_by=dr.created_by)
+        summary = f"Petty cash ₹{p['amount']} · {p['category']}"
     db.add(row)
     await db.flush()
     dr.status, dr.ref_id = "posted", row.id
-    await db.commit()
+    await audit(db, dr.site_id, dr.created_by, f"{dr.kind}_posted", dr.kind, row.id, summary)
     return {"ok": True, "status": "posted", "kind": dr.kind, "id": row.id, **p}
 
 
 async def discard_draft(db: AsyncSession, *, session_id: str) -> int:
     n = 0
-    for d in (await db.execute(select(Delivery).where(Delivery.session_id == session_id,
-                                                      Delivery.status == "draft"))).scalars():
-        d.status, n = "discarded", n + 1
+    for g in (await db.execute(select(GRN).where(GRN.session_id == session_id, GRN.status == "draft"))).scalars():
+        g.status, n = "discarded", n + 1
     for dr in (await db.execute(select(Draft).where(Draft.session_id == session_id,
                                                     Draft.status == "draft"))).scalars():
         dr.status, n = "discarded", n + 1
@@ -464,67 +644,96 @@ async def discard_draft(db: AsyncSession, *, session_id: str) -> int:
 # --------------------------------------------------------------------------- undo
 
 
-async def undo_last(db: AsyncSession, *, site_id: int, created_by: str, policy: Policy = Policy()) -> dict[str, Any]:
-    d = (await db.execute(select(Delivery).where(Delivery.site_id == site_id, Delivery.created_by == created_by,
-                                                 Delivery.status == "posted")
-                          .order_by(Delivery.posted_at.desc(), Delivery.id.desc()).limit(1))).scalar_one_or_none()
-    if d is None:
+async def undo_last(db: AsyncSession, *, site_id: int, created_by: str, policy: Policy = Policy(),
+                    reason: str = "undo by supervisor") -> dict[str, Any]:
+    g = (await db.execute(select(GRN).where(GRN.site_id == site_id, GRN.created_by == created_by,
+                                            GRN.status == "posted")
+                          .order_by(GRN.posted_at.desc(), GRN.id.desc()).limit(1))).scalar_one_or_none()
+    if g is None:
         return CommitRejected("nothing_to_undo", "There is no recent entry to undo.", "Undo karne ko koi entry nahi.",
                               "Undo panna entry illa.").as_dict()
-    posted = _aware(d.posted_at)
+    posted = _aware(g.posted_at)
     age = (_now() - posted).total_seconds() if posted else 1e9
     if age > policy.undo_window_seconds:
-        return CommitRejected("undo_window_passed",
-                              f"GRN {d.grn_no} is older than {policy.undo_window_seconds // 60} minutes; ask the PM.",
-                              f"GRN {d.grn_no} {policy.undo_window_seconds // 60} minute se purana hai, PM se boliye.",
-                              f"GRN {d.grn_no} {policy.undo_window_seconds // 60} nimisham munnaadi, PM-kitta sollunga.",
-                              ).as_dict()
-    d.status, d.reversed_at, d.posted_key = "reversed", _now(), None
-    db.add(InventoryLedger(site_id=d.site_id, item_id=d.item_id, delta=-Decimal(d.qty_accepted),
-                           ref_type="grn_reversal", ref_id=d.id))
-    if d.po_line_id:
-        pl = await db.get(POLine, d.po_line_id)
-        if pl:
-            pl.qty_received = Decimal(pl.qty_received) - Decimal(d.qty_accepted)
-    for e in (await db.execute(select(ExceptionRecord).where(ExceptionRecord.delivery_id == d.id))).scalars():
+        mins = policy.undo_window_seconds // 60
+        return CommitRejected("undo_window_passed", f"GRN {g.grn_no} is older than {mins} minutes; ask the PM.",
+                              f"GRN {g.grn_no} {mins} minute se purana hai, P.M. se boliye.",
+                              f"GRN {g.grn_no} {mins} nimisham munnaadi, P.M.-kitta sollunga.").as_dict()
+    g.status, g.reversed_at, g.posted_key, g.reversal_reason = "reversed", _now(), None, reason
+    deltas = []
+    for ln in (await db.execute(select(GRNLine).where(GRNLine.grn_id == g.id))).scalars():
+        db.add(InventoryLedger(site_id=g.site_id, item_id=ln.item_id, delta=-Decimal(ln.qty_accepted),
+                               ref_type="grn_reversal", ref_id=g.id, note=f"reversal of GRN {g.grn_no}"))
+        deltas.append(-Decimal(ln.qty_accepted))
+        if ln.po_line_id:
+            pl = await db.get(POLine, ln.po_line_id)
+            if pl:
+                pl.qty_received = Decimal(pl.qty_received) - Decimal(ln.qty_accepted)
+        if ln.schedule_id:
+            sc = await db.get(POSchedule, ln.schedule_id)
+            if sc:
+                sc.qty_received = Decimal(sc.qty_received) - Decimal(ln.qty_accepted)
+                sc.status = "open"
+    for e in (await db.execute(select(ExceptionRecord).where(ExceptionRecord.grn_id == g.id))).scalars():
         if e.status in ("open", "auto_accepted"):
             e.status = "void"
-    if d.approval_status == "pending":
-        d.approval_status = "void"
+    for ap in (await db.execute(select(Approval).where(Approval.grn_id == g.id, Approval.status == "pending"))).scalars():
+        ap.status, ap.note = "void", "GRN reversed by supervisor"
+    if g.approval_status == "pending":
+        g.approval_status = "void"
+    await audit(db, g.site_id, created_by, "grn_reversed", "grn", g.id,
+                f"GRN {g.grn_no} reversed within {round(age)} s ({reason}); compensating entries written",
+                grn_no=g.grn_no)
     await db.commit()
-    return {"ok": True, "status": "reversed", "grn_no": d.grn_no, "delivery_id": d.id,
-            "compensating_delta": -_n(Decimal(d.qty_accepted)) if d.qty_accepted is not None else None,  # type: ignore[operator]
+    return {"ok": True, "status": "reversed", "grn_no": g.grn_no, "grn_id": g.id, "delivery_id": g.id,
+            "compensating_delta": _n(deltas[0]) if len(deltas) == 1 else [_n(d) for d in deltas],
             "age_seconds": round(age, 1)}
 
 
 # --------------------------------------------------------------------------- PM approvals
 
 
-async def decide_approval(db: AsyncSession, *, delivery_id: int, decision: str, by: str,
-                          note: str | None = None) -> dict[str, Any]:
+async def decide_approval(db: AsyncSession, *, grn_id: int | None = None, approval_id: int | None = None,
+                          decision: str, by: str, by_id: int | None = None, note: str | None = None,
+                          delivery_id: int | None = None) -> dict[str, Any]:
     if decision not in ("approved", "rejected"):
         raise ValueError("decision must be approved|rejected")
-    d = await db.get(Delivery, delivery_id)
-    if d is None or d.approval_status != "pending":
+    grn_id = grn_id or delivery_id
+    q = select(Approval).where(Approval.status == "pending")
+    q = q.where(Approval.id == approval_id) if approval_id else q.where(Approval.grn_id == grn_id)
+    ap = (await db.execute(q)).scalars().first()
+    if ap is None:
         return {"ok": False, "code": "not_pending"}
-    now = _now()
-    for e in (await db.execute(select(ExceptionRecord).where(ExceptionRecord.delivery_id == d.id,
+    g = await db.get(GRN, ap.grn_id)
+    assert g is not None
+    ap.status, ap.decided_by, ap.decided_by_id, ap.decided_at, ap.note = decision, by, by_id, _now(), note
+    for e in (await db.execute(select(ExceptionRecord).where(ExceptionRecord.grn_id == g.id,
                                                              ExceptionRecord.status == "open"))).scalars():
-        e.status, e.decided_by, e.decided_at, e.note = decision, by, now, note
-    d.approval_status = decision
-    d.payment_hold = decision == "rejected"
+        e.status = decision
+    g.approval_status = decision
+    g.payment_hold = decision == "rejected"
+    if decision == "rejected":
+        v = await db.get(Vendor, g.vendor_id)
+        if v:
+            v.reliability_score = round(max(0.0, v.reliability_score - 0.05), 2)
+    await audit(db, g.site_id, by, f"approval_{decision}", "approval", ap.id,
+                f"{by} {decision} GRN {g.grn_no} ({', '.join(ap.reasons)})" + (f": {note}" if note else "")
+                + (" · vendor payment on hold" if decision == "rejected" else ""), grn_no=g.grn_no)
     await db.commit()
-    return {"ok": True, "delivery_id": d.id, "grn_no": d.grn_no, "decision": decision, "by": by, "note": note,
-            "payment_hold": d.payment_hold}
+    return {"ok": True, "approval_id": ap.id, "grn_id": g.id, "delivery_id": g.id, "grn_no": g.grn_no,
+            "decision": decision, "by": by, "note": note, "payment_hold": g.payment_hold}
 
 
-async def check_approval(db: AsyncSession, *, delivery_id: int) -> dict[str, Any]:
-    d = await db.get(Delivery, delivery_id)
-    if d is None:
+async def check_approval(db: AsyncSession, *, grn_id: int | None = None,
+                         delivery_id: int | None = None) -> dict[str, Any]:
+    gid = grn_id or delivery_id
+    g = await db.get(GRN, gid) if gid else None
+    if g is None:
         return {"ok": False, "code": "not_found"}
-    recs = list((await db.execute(select(ExceptionRecord).where(ExceptionRecord.delivery_id == d.id))).scalars())
-    return {"ok": True, "grn_no": d.grn_no, "approval_status": d.approval_status, "payment_hold": d.payment_hold,
-            "decisions": [{"type": r.type, "status": r.status, "by": r.decided_by, "note": r.note} for r in recs]}
+    aps = list((await db.execute(select(Approval).where(Approval.grn_id == g.id).order_by(Approval.id))).scalars())
+    return {"ok": True, "grn_no": g.grn_no, "approval_status": g.approval_status, "payment_hold": g.payment_hold,
+            "decisions": [{"status": a.status, "by": a.decided_by, "note": a.note, "reasons": a.reasons,
+                           "assigned_to": a.assigned_to} for a in aps]}
 
 
 # --------------------------------------------------------------------------- attendance / expense drafts
@@ -570,19 +779,21 @@ async def site_context(db: AsyncSession, site_id: int) -> dict[str, Any]:
     assert site is not None
     vendors = {v.id: v for v in (await db.execute(select(Vendor))).scalars()}
     items = {i.id: i for i in (await db.execute(select(Item))).scalars()}
-    today = date.today()
     pos = []
     for pl, po in await _open_po_lines(db, site_id):
         v, it = vendors[po.vendor_id], items[pl.item_id]
+        sc = await due_schedule(db, pl.id)
+        due = (Decimal(sc.qty) - Decimal(sc.qty_received)) if sc and sc.due_date == date.today() else None
         pos.append({"po_no": po.po_no, "vendor": v.name, "item": it.name, "uom": it.uom,
                     "open_qty": _n(Decimal(pl.qty_ordered) - Decimal(pl.qty_received)), "rate": _n(pl.rate),
-                    "expected_today": _n(pl.scheduled_qty) if pl.scheduled_date == today else None})
-    used_vendor_ids = {vendors_id for vendors_id in {v.id for v in vendors.values()}}
+                    "expected_today": _n(due) if due and due > 0 else None})
+    site_vendor_ids = {po.vendor_id for po in (await db.execute(select(PurchaseOrder).where(
+        PurchaseOrder.site_id == site_id))).scalars()}
     workers = list((await db.execute(select(Worker).where(Worker.site_id == site_id))).scalars())
     return {
         "site": {"id": site.id, "code": site.code, "name": site.name, "city": site.city,
-                 "language": site.language_pref, "supervisor": site.supervisor, "pm": site.pm_name},
-        "vendors": [{"name": vendors[i].name, "aliases": vendors[i].aliases} for i in sorted(used_vendor_ids)],
+                 "language": site.language_pref, "pm": await site_pm(db, site_id)},
+        "vendors": [{"name": vendors[i].name, "aliases": vendors[i].aliases} for i in sorted(site_vendor_ids)],
         "items": [{"name": i.name, "uom": i.uom, "aliases": i.aliases} for i in items.values()],
         "open_po_lines": pos,
         "expected_today": [p for p in pos if p["expected_today"]],
@@ -595,22 +806,28 @@ async def today_summary(db: AsyncSession, site_id: int, day: date | None = None)
     start = datetime(day.year, day.month, day.day, tzinfo=UTC)
     end = start + timedelta(days=1)
     vendors = {v.id: v.name for v in (await db.execute(select(Vendor))).scalars()}
-    items = {i.id: i for i in (await db.execute(select(Item))).scalars()}
-    dels = list((await db.execute(select(Delivery).where(Delivery.site_id == site_id,
-                                                         Delivery.status.in_(["posted", "reversed"]),
-                                                         Delivery.posted_at >= start, Delivery.posted_at < end)
-                                  .order_by(Delivery.posted_at))).scalars())
+    grns = list((await db.execute(select(GRN).where(GRN.site_id == site_id, GRN.status.in_(["posted", "reversed"]),
+                                                    GRN.posted_at >= start, GRN.posted_at < end)
+                                  .order_by(GRN.posted_at))).scalars())
     att = (await db.execute(select(Attendance).where(Attendance.site_id == site_id, Attendance.day == day)
                             .order_by(Attendance.id.desc()))).scalars().first()
     cash = list((await db.execute(select(CashLedger).where(CashLedger.site_id == site_id,
                                                            CashLedger.created_at >= start,
                                                            CashLedger.created_at < end))).scalars())
+
+    def first(g: GRN, k: str) -> Any:
+        return (g.readback.get("lines") or [{}])[0].get(k)
+
     return {
         "day": day.isoformat(),
-        "deliveries": [{"grn_no": d.grn_no, "vendor": vendors[d.vendor_id], "item": items[d.item_id].name,
-                        "qty": _n(d.qty_accepted), "uom": d.uom, "status": d.status,
-                        "approval_status": d.approval_status} for d in dels],
-        "exceptions_pending": sum(1 for d in dels if d.approval_status == "pending" and d.status == "posted"),
+        "deliveries": [{"grn_no": g.grn_no, "vendor": vendors[g.vendor_id], "challan_no": g.challan_no,
+                        "lines": [{"item": ln["item"], "qty": ln["qty"], "uom": ln["uom"]}
+                                  for ln in g.readback.get("lines", [])],
+                        "item": first(g, "item"), "qty": first(g, "qty"), "uom": first(g, "uom"),
+                        "status": g.status, "approval_status": g.approval_status, "by": g.created_by,
+                        "value_inr": _n(g.value_inr)} for g in grns],
+        "value_received_inr": _n(sum((Decimal(g.value_inr) for g in grns if g.status == "posted"), Decimal(0))),
+        "exceptions_pending": sum(1 for g in grns if g.approval_status == "pending" and g.status == "posted"),
         "attendance": {"total": att.total, "role_counts": att.role_counts, "absent": att.absent} if att else None,
         "petty_cash_spent": _n(-sum((Decimal(c.amount) for c in cash), Decimal(0))),
     }

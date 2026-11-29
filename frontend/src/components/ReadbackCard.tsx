@@ -50,7 +50,11 @@ export function ReadbackCard({ card, onConfirm, onUndo, onClose }: {
   if (card.kind === 'delivery') { title = `Read-back · ${card.draft_id}`; tone = card.next_action === 'POST_WITH_APPROVAL' ? 'border-warn' : 'border-ink' }
   if (card.kind === 'attendance') title = 'Attendance · ' + (card.posted ? 'saved ✓' : card.draft_id)
   if (card.kind === 'expense') title = 'Petty cash · ' + (card.posted ? 'saved ✓' : card.draft_id)
-  if (card.kind === 'posted') { title = `GRN #${card.posted?.grn_no} posted`; tone = pendingPM ? 'border-warn' : 'border-ok' }
+  if (card.kind === 'posted') {
+    const nos = card.posted?.grn_nos ?? [card.posted?.grn_no]
+    title = nos.length > 1 ? `GRN ${nos.map((n: number) => '#' + n).join(', ')} posted` : `GRN #${nos[0]} posted`
+    tone = pendingPM ? 'border-warn' : 'border-ok'
+  }
   if (card.kind === 'reversed') { title = `GRN #${card.reversed?.grn_no} reversed`; tone = 'border-muted' }
   if (card.kind === 'blocked') { title = 'Blocked'; tone = 'border-bad' }
 
@@ -61,7 +65,16 @@ export function ReadbackCard({ card, onConfirm, onUndo, onClose }: {
         <button className="text-muted" onClick={onClose} aria-label="close">✕</button>
       </div>
 
-      {isDelivery && (
+      {isDelivery && (rb.lines?.length ?? 0) > 1 && (
+        <>
+          <Row k="Vendor" v={rb.vendor} />
+          {rb.lines.map((l: any) => (
+            <Row key={l.line_no} k={`Item ${l.line_no}`} v={<>{l.item} · {l.qty} {l.uom}{l.qty_as_spoken && <span className="ml-1 text-sm font-normal text-muted">({l.qty_as_spoken})</span>}</>} />
+          ))}
+          <Row k="Challan" v={<span className="tabular tracking-[0.2em]">{rb.challan_digits}</span>} />
+        </>
+      )}
+      {isDelivery && (rb.lines?.length ?? 1) <= 1 && (
         <>
           <Row k="Vendor" v={rb.vendor} />
           <Row k="Item" v={<>{rb.item}{rb.item_inferred_from_po && <span className="ml-1 text-xs font-normal text-muted">(from PO)</span>}</>} />

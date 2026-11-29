@@ -6,7 +6,8 @@ import asyncio
 import json
 import statistics
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
@@ -17,11 +18,36 @@ from sqlalchemy import desc, func, select
 from app.config import get_settings
 from app.db.base import session_factory
 from app.domain import ledger
-from app.domain.models import Delivery, ExceptionRecord, Item, Site, Vendor
+from app.domain.models import (
+    GRN,
+    Approval,
+    AuditEvent,
+    GRNLine,
+    Item,
+    POLine,
+    POSchedule,
+    PurchaseOrder,
+    Site,
+    User,
+    Vendor,
+)
 from app.services import approvals, photos
 from app.services.events import bus
 
 router = APIRouter(prefix="/api")
+
+
+def _n(v: Any) -> Any:
+    if v is None:
+        return None
+    d = Decimal(str(v))
+    return int(d) if d == d.to_integral_value() else float(d)
+
+
+def _iso(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    return (dt if dt.tzinfo else dt.replace(tzinfo=UTC)).isoformat()
 
 
 @router.get("/health")
@@ -36,9 +62,42 @@ async def health() -> dict[str, Any]:
 @router.get("/sites")
 async def sites() -> list[dict[str, Any]]:
     async with session_factory()() as db:
-        rows = (await db.execute(select(Site))).scalars()
-        return [{"code": r.code, "name": r.name, "city": r.city, "language": r.language_pref,
-                 "supervisor": r.supervisor, "pm": r.pm_name} for r in rows]
+        out = []
+        for r in (await db.execute(select(Site))).scalars():
+            sups = [u.name for u in (await db.execute(select(User).where(User.site_id == r.id,
+                                                                          User.role == "supervisor"))).scalars()]
+            out.append({"code": r.code, "name": r.name, "city": r.city, "language": r.language_pref,
+                        "pm": await ledger.site_pm(db, r.id), "supervisors": sups})
+        return out
+
+
+@router.get("/users")
+async def users(role: str | None = None, site: str | None = None) -> list[dict[str, Any]]:
+    async with session_factory()() as db:
+        q = select(User, Site).join(Site, User.site_id == Site.id, isouter=True).where(User.active.is_(True))
+        if role:
+            q = q.where(User.role == role)
+        if site:
+            q = q.where(Site.code == site)
+        return [{"id": u.id, "name": u.name, "role": u.role, "site": s.code if s else None, "phone": u.phone}
+                for u, s in (await db.execute(q.order_by(User.name))).all()]
+
+
+class NewUser(BaseModel):
+    name: str
+    role: str = "supervisor"
+    site: str = "PNQ-B"
+
+
+@router.post("/users")
+async def create_user(body: NewUser) -> dict[str, Any]:
+    if body.role not in ("supervisor", "pm", "accounts"):
+        raise HTTPException(400, "bad role")
+    async with session_factory()() as db:
+        site = await ledger.get_site(db, body.site)
+        u = await ledger.get_or_create_user(db, body.name, body.role, site.id)
+        await db.commit()
+        return {"id": u.id, "name": u.name, "role": u.role, "site": body.site}
 
 
 @router.post("/photos")
@@ -59,44 +118,48 @@ async def get_photo(pid: str) -> Response:
     return Response(data, media_type=mime, headers={"Cache-Control": "max-age=3600"})
 
 
-async def _delivery_card(db: Any, d: Delivery, vendors: dict[int, Vendor], items: dict[int, Item]) -> dict[str, Any]:
-    exc = list((await db.execute(select(ExceptionRecord).where(ExceptionRecord.delivery_id == d.id))).scalars())
-    v = vendors[d.vendor_id]
+async def _grn_card(db: Any, g: GRN, vendors: dict[int, Vendor]) -> dict[str, Any]:
+    v = vendors[g.vendor_id]
     since = datetime.now(UTC) - timedelta(days=30)
-    past_short = (await db.execute(select(func.count(ExceptionRecord.id)).join(Delivery).where(
-        Delivery.vendor_id == d.vendor_id, ExceptionRecord.type == "SHORTAGE", Delivery.id != d.id,
-        ExceptionRecord.created_at >= since))).scalar_one()
+    past_issues = (await db.execute(select(func.count(Approval.id)).join(GRN, Approval.grn_id == GRN.id).where(
+        GRN.vendor_id == g.vendor_id, GRN.id != g.id, Approval.requested_at >= since))).scalar_one()
     return {
-        "delivery_id": d.id, "grn_no": d.grn_no, "status": d.status, "approval_status": d.approval_status,
-        "payment_hold": d.payment_hold, "vendor": v.name, "vendor_reliability": v.reliability_score,
-        "vendor_shortages_30d": past_short, "item": items[d.item_id].name, "uom": d.uom,
-        "qty_accepted": float(d.qty_accepted), "qty_challan": float(d.qty_challan) if d.qty_challan else None,
-        "po_expected": d.readback.get("po_expected_today"), "po_no": d.readback.get("po_no"),
-        "challan_no": d.challan_no, "truck_no": d.truck_no, "photo_id": d.photo_id, "created_by": d.created_by,
-        "posted_at": d.posted_at.isoformat() if d.posted_at else None, "evidence": d.evidence,
-        "exceptions": [{"id": e.id, "type": e.type, "status": e.status, "message_en": e.details.get("message_en"),
-                        "message_hi": e.details.get("message_hi"), "data": e.details.get("data", {}),
-                        "decided_by": e.decided_by, "note": e.note} for e in exc],
+        "grn_id": g.id, "delivery_id": g.id, "grn_no": g.grn_no, "status": g.status,
+        "approval_status": g.approval_status, "payment_hold": g.payment_hold, "vendor": v.name,
+        "vendor_reliability": v.reliability_score, "vendor_issues_30d": past_issues,
+        "challan_no": g.challan_no, "truck_no": g.truck_no, "photo_id": g.photo_id, "created_by": g.created_by,
+        "posted_at": _iso(g.posted_at), "value_inr": _n(g.value_inr), "evidence": g.evidence,
+        "lines": g.readback.get("lines", []),
+        "item": (g.readback.get("lines") or [{}])[0].get("item"),
+        "qty": (g.readback.get("lines") or [{}])[0].get("qty"),
+        "uom": (g.readback.get("lines") or [{}])[0].get("uom"),
     }
 
 
 @router.get("/approvals")
-async def list_approvals(site: str | None = None, include_decided: bool = True) -> list[dict[str, Any]]:
+async def list_approvals(site: str | None = None, status: str = "all", limit: int = 40) -> list[dict[str, Any]]:
     async with session_factory()() as db:
         vendors = {v.id: v for v in (await db.execute(select(Vendor))).scalars()}
-        items = {i.id: i for i in (await db.execute(select(Item))).scalars()}
-        statuses = ["pending", "approved", "rejected"] if include_decided else ["pending"]
-        q = select(Delivery).where(Delivery.approval_status.in_(statuses), Delivery.session_id != "seed")
+        sites_ = {s.id: s for s in (await db.execute(select(Site))).scalars()}
+        q = select(Approval)
+        if status == "pending":
+            q = q.where(Approval.status == "pending")
+        elif status == "decided":
+            q = q.where(Approval.status.in_(["approved", "rejected"]))
+        else:
+            q = q.where(Approval.status != "void")
         if site:
-            sid = (await ledger.get_site(db, site)).id
-            q = q.where(Delivery.site_id == sid)
-        rows = list((await db.execute(q.order_by(desc(Delivery.posted_at)).limit(30))).scalars())
-        sites = {s.id: s for s in (await db.execute(select(Site))).scalars()}
+            q = q.where(Approval.site_id == (await ledger.get_site(db, site)).id)
         out = []
-        for d in rows:
-            card = await _delivery_card(db, d, vendors, items)
-            card["site"] = sites[d.site_id].name
-            out.append(card)
+        for ap in (await db.execute(q.order_by(desc(Approval.requested_at)).limit(limit))).scalars():
+            g = await db.get(GRN, ap.grn_id)
+            card = await _grn_card(db, g, vendors)
+            out.append({**card, "approval_id": ap.id, "approval": {
+                "status": ap.status, "reasons": ap.reasons, "summary": ap.summary,
+                "value_at_risk_inr": _n(ap.value_at_risk_inr), "requested_by": ap.requested_by,
+                "assigned_to": ap.assigned_to, "decided_by": ap.decided_by, "note": ap.note,
+                "requested_at": _iso(ap.requested_at), "decided_at": _iso(ap.decided_at)},
+                "site": sites_[ap.site_id].name, "site_code": sites_[ap.site_id].code})
         return out
 
 
@@ -106,22 +169,34 @@ class Decision(BaseModel):
     note: str | None = None
 
 
-@router.post("/approvals/{delivery_id}")
-async def decide(delivery_id: int, body: Decision) -> dict[str, Any]:
+@router.post("/approvals/{approval_id}")
+async def decide(approval_id: int, body: Decision) -> dict[str, Any]:
     if body.decision not in ("approved", "rejected"):
         raise HTTPException(400, "decision must be approved|rejected")
-    r = await approvals.decide(delivery_id, body.decision, body.by, body.note)
+    async with session_factory()() as db:
+        u = (await db.execute(select(User).where(User.name == body.by))).scalars().first()
+    r = await approvals.decide(approval_id, body.decision, body.by, body.note, by_id=u.id if u else None)
     if not r.get("ok"):
         raise HTTPException(409, r.get("code", "not_pending"))
     return r
+
+
+@router.get("/audit")
+async def audit_feed(site: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+    async with session_factory()() as db:
+        q = select(AuditEvent)
+        if site:
+            q = q.where(AuditEvent.site_id == (await ledger.get_site(db, site)).id)
+        rows = (await db.execute(q.order_by(desc(AuditEvent.created_at), desc(AuditEvent.id)).limit(limit))).scalars()
+        return [{"id": a.id, "at": _iso(a.created_at), "actor": a.actor, "action": a.action, "summary": a.summary}
+                for a in rows]
 
 
 def _pct(vals: list[float], p: float) -> float | None:
     if not vals:
         return None
     vals = sorted(vals)
-    k = max(0, min(len(vals) - 1, round(p / 100 * (len(vals) - 1))))
-    return vals[k]
+    return vals[max(0, min(len(vals) - 1, round(p / 100 * (len(vals) - 1))))]
 
 
 @router.get("/console/state")
@@ -130,33 +205,46 @@ async def console_state(site: str = "PNQ-B") -> dict[str, Any]:
         st = await ledger.get_site(db, site)
         vendors = {v.id: v for v in (await db.execute(select(Vendor))).scalars()}
         items = {i.id: i for i in (await db.execute(select(Item))).scalars()}
-        dels = list((await db.execute(select(Delivery).where(Delivery.site_id == st.id,
-                                                             Delivery.status.in_(["posted", "reversed"]))
-                                      .order_by(desc(Delivery.posted_at)).limit(15))).scalars())
-        cards = [await _delivery_card(db, d, vendors, items) for d in dels]
+        grns = list((await db.execute(select(GRN).where(GRN.site_id == st.id, GRN.status.in_(["posted", "reversed"]))
+                                      .order_by(desc(GRN.grn_no)).limit(12))).scalars())
+        cards = [await _grn_card(db, g, vendors) for g in grns]
         stock = []
         for it in items.values():
             s = await ledger.stock_status(db, st.id, it.id)
             if s:
                 stock.append({"item": it.name, "uom": it.uom, **s})
         summary = await ledger.today_summary(db, st.id)
+        # today's delivery plan: instalments due today vs received
+        plan = []
+        rows = (await db.execute(select(POSchedule, POLine, PurchaseOrder).join(POLine, POSchedule.po_line_id == POLine.id)
+                                 .join(PurchaseOrder, POLine.po_id == PurchaseOrder.id)
+                                 .where(PurchaseOrder.site_id == st.id, POSchedule.due_date == date.today()))).all()
+        for sc, pl, po in rows:
+            plan.append({"vendor": vendors[po.vendor_id].name, "item": items[pl.item_id].name, "uom": items[pl.item_id].uom,
+                         "due": _n(sc.qty), "received": _n(sc.qty_received), "status": sc.status, "po_no": po.po_no})
+        pending = (await db.execute(select(func.count(Approval.id)).where(Approval.site_id == st.id,
+                                                                          Approval.status == "pending"))).scalar_one()
+        month_ago = datetime.now(UTC) - timedelta(days=30)
+        caught = list((await db.execute(select(Approval).where(Approval.site_id == st.id,
+                                                              Approval.requested_at >= month_ago))).scalars())
+        saved = sum((Decimal(a.value_at_risk_inr) for a in caught if a.status in ("approved", "rejected")), Decimal(0))
+        lines_today = (await db.execute(select(func.count(GRNLine.id)).join(GRN).where(
+            GRN.site_id == st.id, GRN.session_id != "seed", GRN.status == "posted"))).scalar_one()
     lat = [e["latency_ms"] for e in bus.history if e["kind"] == "latency" and e.get("latency_ms")]
-    live_dels = [c for c in cards if c["evidence"] and not c["evidence"].get("seed")]
-    exc_caught = sum(len(c["exceptions"]) for c in live_dels)
     commits = [e for e in bus.history if e["kind"] == "commit"]
-    auto = sum(1 for c in live_dels if c["status"] == "posted" and c["approval_status"] in ("none", "auto_accepted"))
     return {
         "site": {"code": st.code, "name": st.name, "city": st.city},
-        "deliveries": cards, "stock": stock, "today": summary,
+        "grns": cards, "deliveries": cards, "stock": stock, "today": summary, "plan": plan,
         "kpis": {
-            "entries_today": len(summary["deliveries"]),
-            "auto_completed_pct": round(100 * auto / len(live_dels)) if live_dels else None,
-            "exceptions_caught": exc_caught,
-            "commit_attempts": len(commits),
-            "commits_rejected": sum(1 for c in commits if not c.get("ok")),
-            "latency_n": len(lat),
-            "latency_p50_ms": _pct(lat, 50), "latency_p95_ms": _pct(lat, 95),
+            "entries_today": len([d for d in summary["deliveries"] if d["status"] == "posted"]),
+            "value_today_inr": summary["value_received_inr"],
+            "pending_approvals": pending,
+            "exceptions_30d": len(caught), "value_flagged_30d_inr": _n(saved),
+            "voice_lines_posted": lines_today,
+            "commit_attempts": len(commits), "commits_refused": sum(1 for c in commits if not c.get("ok")),
+            "latency_n": len(lat), "latency_p50_ms": _pct(lat, 50), "latency_p95_ms": _pct(lat, 95),
             "latency_mean_ms": round(statistics.mean(lat)) if lat else None,
+            "latencies": lat[-40:],
         },
     }
 

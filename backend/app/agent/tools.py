@@ -17,6 +17,7 @@ from typing import Any
 
 from google.adk.tools import FunctionTool
 from google.genai import types
+from pydantic import BaseModel, Field
 
 from app.agent.state import SessionState
 from app.config import get_settings
@@ -31,6 +32,13 @@ log = logging.getLogger("munshi.tools")
 ToolFn = Callable[..., Awaitable[dict[str, Any]]]
 
 
+class Line(BaseModel):
+    """One item on the challan / in the delivery."""
+    item: str = Field("", description="Item as spoken, e.g. 'cement', 'OPC 53', '12 mm sariya', 'reti'. Empty if not said.")
+    qty: float = Field(description="Quantity as spoken (the LAST value after any self-correction)")
+    uom: str = Field(description="Unit as spoken: bag, kg, ton, cft, brass, unit, nos")
+
+
 def policy() -> Policy:
     s = get_settings()
     return Policy(undo_window_seconds=s.undo_window_seconds, draft_stale_seconds=s.draft_stale_seconds,
@@ -41,6 +49,22 @@ def policy() -> Policy:
 def _short(v: Any, n: int = 400) -> Any:
     txt = json.dumps(v, ensure_ascii=False, default=str)
     return v if len(txt) <= n else txt[:n] + "…"
+
+
+def _summary(res: dict[str, Any]) -> dict[str, Any]:
+    """Compact, always-structured view of a tool result for the action log (never a truncated string)."""
+    rb = res.get("readback") or {}
+    out: dict[str, Any] = {k: res.get(k) for k in ("ok", "code", "next_action", "draft_id", "grn_no", "grn_nos",
+                                                    "approval_status", "pending_exceptions", "original_grn")
+                           if res.get(k) not in (None, [], "")}
+    if rb:
+        out["readback"] = {k: rb.get(k) for k in ("vendor", "item", "qty", "uom", "challan_no", "po_no",
+                                                  "po_expected_today") if rb.get(k) is not None}
+        if rb.get("lines"):
+            out["readback"]["lines"] = [{k: ln.get(k) for k in ("item", "qty", "uom")} for ln in rb["lines"]]
+    if res.get("exceptions"):
+        out["exceptions"] = [{"type": e["type"], "message_en": e.get("message_en")} for e in res["exceptions"]]
+    return out
 
 
 def logged(st: SessionState, blocking: bool = True) -> Callable[[ToolFn], FunctionTool]:
@@ -60,7 +84,7 @@ def logged(st: SessionState, blocking: bool = True) -> Callable[[ToolFn], Functi
             ms = round((time.perf_counter() - t0) * 1000)
             bus.publish("tool_result", session_id=st.session_id, site=st.site_code, turn_id=st.turn_id,
                         name=fn.__name__, call_id=call["id"], latency_ms=ms, ok=res.get("ok", True),
-                        next_action=res.get("next_action"), result=_short(res, 1200))
+                        next_action=res.get("next_action"), result=_summary(res))
             st.outbox.put_nowait({"type": "tool", "name": fn.__name__, "latency_ms": ms, "result": res})
             return res
 
@@ -99,6 +123,27 @@ async def _wait_for_user_words(st: SessionState, timeout: float = 0.8) -> str:
     with contextlib.suppress(TimeoutError):
         await asyncio.wait_for(st.user_heard.wait(), timeout)
     return st.current_user_text()
+
+
+async def after_commit(st: SessionState, r: dict[str, Any]) -> None:
+    """Shared by voice commits and tap-to-confirm: action-log sub-steps, approvals, UI cards."""
+    results = r.get("results") or [r]
+    for x in results:
+        if not x.get("grn_no"):
+            continue
+        st.last_delivery_id = x["grn_id"]
+        bus.publish("substep", session_id=st.session_id, site=st.site_code, name="create_grn", ok=True,
+                    detail=f'GRN {x["grn_no"]}')
+        bus.publish("substep", session_id=st.session_id, site=st.site_code, name="update_inventory", ok=True,
+                    detail="inventory + ledger + PO schedule updated")
+        if x.get("pending_exceptions"):
+            st.pending_approvals.add(x["grn_id"])
+            bus.publish("substep", session_id=st.session_id, site=st.site_code, name="request_approval", ok=True,
+                        detail=", ".join(x["pending_exceptions"]))
+            await approvals.request(x["grn_id"], st.site_code, st.session_id)
+    bus.publish("ledger_changed", site=st.site_code)
+    st.reset_entry()
+    st.outbox.put_nowait({"type": "posted", **r})
 
 
 def build_tools(st: SessionState) -> list[FunctionTool]:
@@ -143,58 +188,47 @@ def build_tools(st: SessionState) -> list[FunctionTool]:
         return {"ok": True, **r}
 
     @logged(st)
-    async def match_delivery(vendor: str, qty: float, uom: str, challan_no: str, item: str = "",
-                             confidence: float = 1.0, qty_confirmed: bool = False,
-                             challan_confirmed: bool = False) -> dict[str, Any]:
-        """Verify a material delivery against the open purchase order and site rules (3-way match: spoken qty x
-        challan photo x PO; duplicate challan; rate contract; truck). Use the LAST value the user stated after any
-        correction. uom as spoken (bag, kg, ton, cft, brass, unit, nos). challan_no digits only. confidence: your
-        confidence 0..1 that you heard the numbers right. Set qty_confirmed / challan_confirmed true only after the
-        user repeated that value digit by digit. Returns next_action (PROCEED | POST_WITH_APPROVAL | CLARIFY |
-        ESCALATE | BLOCK), readback fields, draft_id when postable."""
+    async def match_delivery(vendor: str, challan_no: str, lines: list[Line], confidence: float = 1.0,
+                             qty_confirmed: bool = False, challan_confirmed: bool = False) -> dict[str, Any]:
+        """Verify ONE delivery = one vendor + one challan number, with one or more item lines (a truck can carry
+        several items on one challan). If the user reports several deliveries (different vendors or challans), call
+        this once PER delivery; each becomes a draft in the basket. Use the LAST value stated after any correction.
+        A correction of an earlier delivery (same vendor) replaces its draft automatically.
+        challan_no digits only. confidence: your 0..1 confidence you heard the numbers right. Set qty_confirmed /
+        challan_confirmed true only after the user repeated that value digit by digit.
+        Returns next_action (PROCEED | POST_WITH_APPROVAL | CLARIFY | ESCALATE | BLOCK), readback, draft_id, basket."""
         async with sf() as db:
             r = await ledger.match_delivery(
                 db, site_id=st.site_id, session_id=st.session_id, created_by=st.created_by, vendor=vendor,
-                item=item or None, qty=qty, uom=uom, challan_no=challan_no,
+                challan_no=challan_no, lines=[ln.model_dump() if isinstance(ln, BaseModel) else dict(ln) for ln in lines],
                 transcript=" ".join(st.since_match) or None, model_confidence=confidence,
                 challan=st.last_challan, truck_no_photo=st.last_truck, photo_id=st.last_challan_photo,
-                qty_confirmed=qty_confirmed, challan_confirmed=challan_confirmed, policy=policy())
+                qty_confirmed=qty_confirmed, challan_confirmed=challan_confirmed, created_by_id=st.user_id,
+                policy=policy())
         st.since_match.clear()  # cross-check each utterance against the args it produced, not the whole entry
         _substeps(st, r)
+        st.outbox.put_nowait({"type": "basket", "basket": r.get("basket", []), "last": {
+            "draft_id": r.get("draft_id"), "readback": r["readback"], "next_action": r["next_action"],
+            "exceptions": r.get("exceptions", []), "replaced": r.get("replaced_draft")}})
         if r.get("draft_id"):
             st.outbox.put_nowait({"type": "draft", "draft_id": r["draft_id"], "readback": r["readback"],
                                   "next_action": r["next_action"], "exceptions": r.get("exceptions", [])})
         return r
 
     @logged(st)
-    async def commit_entry(draft_id: str, confirmation_text: str) -> dict[str, Any]:
-        """Post a draft (delivery D-.., attendance A-.., expense E-..) AFTER you read it back and the user said yes.
+    async def commit_entry(draft_ids: str, confirmation_text: str) -> dict[str, Any]:
+        """Post drafts AFTER you read them back and the user said yes. draft_ids: one id ("D-12"), several
+        ("D-12,D-13") or "all" for everything in the basket (deliveries D-, attendance A-, petty cash E-).
         confirmation_text = the user's exact words of confirmation."""
         user_words = await _wait_for_user_words(st)
         async with sf() as db:
-            r = await ledger.commit_entry(db, draft_id=draft_id, session_id=st.session_id,
+            r = await ledger.commit_entry(db, draft_id=draft_ids, session_id=st.session_id,
                                           confirmation_text=confirmation_text, user_transcript=user_words or None,
-                                          geo=st.geo, policy=policy())
-        bus.publish("commit", session_id=st.session_id, site=st.site_code, draft_id=draft_id, ok=r.get("ok"),
+                                          geo=st.geo, created_by_id=st.user_id, policy=policy())
+        bus.publish("commit", session_id=st.session_id, site=st.site_code, draft_id=draft_ids, ok=r.get("ok"),
                     code=r.get("code"), user_words=user_words, model_words=confirmation_text)
-        if r.get("ok") and r.get("grn_no"):
-            st.last_delivery_id = r["delivery_id"]
-            bus.publish("substep", session_id=st.session_id, site=st.site_code, name="create_grn", ok=True,
-                        detail=f'GRN {r["grn_no"]}')
-            bus.publish("substep", session_id=st.session_id, site=st.site_code, name="update_inventory", ok=True,
-                        detail="inventory + ledger posted")
-            if r["pending_exceptions"]:
-                st.pending_approvals.add(r["delivery_id"])
-                bus.publish("substep", session_id=st.session_id, site=st.site_code, name="request_approval",
-                            ok=True, detail=", ".join(r["pending_exceptions"]))
-                await approvals.request(r["delivery_id"], st.site_code, st.session_id)
-            bus.publish("ledger_changed", site=st.site_code)
-            st.reset_entry()
-            st.outbox.put_nowait({"type": "posted", **r})
-        elif r.get("ok"):
-            bus.publish("ledger_changed", site=st.site_code)
-            st.outbox.put_nowait({"type": "posted", **r})
-            st.reset_entry()
+        if r.get("ok"):
+            await after_commit(st, r)
         return r
 
     @logged(st)
@@ -224,13 +258,13 @@ def build_tools(st: SessionState) -> list[FunctionTool]:
             if grn_no:
                 from sqlalchemy import select
 
-                from app.domain.models import Delivery
+                from app.domain.models import GRN
 
-                d = (await db.execute(select(Delivery).where(Delivery.grn_no == grn_no))).scalar_one_or_none()
+                d = (await db.execute(select(GRN).where(GRN.grn_no == grn_no))).scalar_one_or_none()
                 did = d.id if d else None
             if not did:
                 return {"ok": False, "code": "nothing_pending"}
-            return await ledger.check_approval(db, delivery_id=did)
+            return await ledger.check_approval(db, grn_id=did)
 
     @logged(st)
     async def mark_attendance(total: int, masons: int = 0, mistri: int = 0, helpers: int = 0,

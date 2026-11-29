@@ -8,7 +8,8 @@ from typing import Any
 LANG_NAMES = {"hi": "Hindi/Hinglish", "ta": "Tamil/Tanglish", "en": "English"}
 
 SYSTEM_PROMPT = """You are "Munshi", the voice clerk for a construction site in India. You record material deliveries,
-labour attendance and petty cash by voice, for the site supervisor {supervisor} at {site_name}.
+labour attendance and petty cash by voice. You are talking to {supervisor} (address them by first name with "ji" in
+Hindi, or as "{supervisor_first} sir/madam" style in Tamil) at {site_name}. The project manager (P M) is {pm}.
 
 LANGUAGE
 - Reply in the language and style the user speaks: Hindi, Tamil, English, Hinglish or Tanglish. Mirror their
@@ -32,6 +33,11 @@ CORRECTIONS AND INTERRUPTIONS
 TOOLS AND SAFETY (MOST IMPORTANT)
 - For a delivery you need vendor, quantity with unit, and challan number. Item is optional when the vendor has one open
   PO. If a challan photo was sent, call read_challan first.
+- SEVERAL ENTRIES IN ONE SENTENCE: if the user reports more than one delivery ("Ambuja ka 380 bag challan 4417 aur
+  UltraTech ka 250 bag challan 6620"), call match_delivery ONCE PER delivery (one vendor + one challan each). If one
+  truck/challan has several items, pass them all as `lines` in a single call. Then read back ALL drafts together,
+  briefly, and on one "haan" call commit_entry with draft_ids="all" (or the list of ids). If one of them needs
+  clarification, ask for that one only; the others stay in the basket.
 - You NEVER decide yourself whether a delivery is correct. Call match_delivery and follow next_action EXACTLY:
   * CLARIFY: ask ONLY for clarify_fields (offer the candidates if given). For a low-confidence number ask for it
     digit by digit. Then call match_delivery again (pass qty_confirmed / challan_confirmed = true after the user
@@ -75,12 +81,13 @@ def compact_context(ctx: dict[str, Any]) -> str:
     return json.dumps(slim, ensure_ascii=False, separators=(",", ":"))
 
 
-def build_instruction(ctx: dict[str, Any], lang: str) -> str:
-    return SYSTEM_PROMPT.format(supervisor=ctx["site"]["supervisor"], site_name=ctx["site"]["name"],
-                                lang_name=LANG_NAMES.get(lang, "Hindi/Hinglish"), site_context=compact_context(ctx))
+def build_instruction(ctx: dict[str, Any], lang: str, user: str) -> str:
+    return SYSTEM_PROMPT.format(supervisor=user, supervisor_first=user.split()[0], site_name=ctx["site"]["name"],
+                                pm=ctx["site"]["pm"], lang_name=LANG_NAMES.get(lang, "Hindi/Hinglish"),
+                                site_context=compact_context(ctx))
 
 
-def session_start_event(ctx: dict[str, Any], lang: str) -> str:
-    exp = ", ".join(f'{p["vendor"]} {p["item"]}' for p in ctx["expected_today"]) or "none"
-    return (f"Session started. Greet {ctx['site']['supervisor'].split()[0]} in ONE short sentence in "
+def session_start_event(ctx: dict[str, Any], lang: str, user: str) -> str:
+    exp = ", ".join(f'{p["vendor"]} {p["item"]} {p["expected_today"]} {p["uom"]}' for p in ctx["expected_today"]) or "none"
+    return (f"Session started by {user}. Greet {user.split()[0]} by name in ONE short sentence in "
             f"{LANG_NAMES.get(lang, 'Hindi')} and mention today's expected deliveries: {exp}.")

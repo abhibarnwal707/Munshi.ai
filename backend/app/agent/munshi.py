@@ -16,7 +16,7 @@ from app.config import get_settings
 
 
 def build_agent(st: SessionState, ctx: dict[str, Any], lang: str, model: str | None = None) -> Agent:
-    text = build_instruction(ctx, lang)
+    text = build_instruction(ctx, lang, st.created_by)
 
     def instruction(_: ReadonlyContext) -> str:  # callable => ADK does not template {braces} in the JSON context
         return text

@@ -131,7 +131,7 @@ UNIT_TOKENS = {
     "cft", "brass", "unit", "units", "trip", "nos", "no", "pieces", "piece", "pcs", "eent", "eenten", "ईंट", "ईंटें",
     "workers", "worker", "mazdoor", "majdoor", "log", "aadmi", "mistri", "mason", "masons", "helper", "helpers",
     "per", "peru", "pers", "பேர்", "मजदूर", "लोग", "rupaye", "rupees", "rupee", "rs", "रुपये", "ரூபாய்",
-    "feet", "ft", "litre", "litres", "सीएफटी", "ब्रास", "किलो", "सीमेंट",
+    "feet", "ft", "litre", "litres", "सीएफटी", "ब्रास", "सीमेंट",
     "சிஎஃப்டி", "சிஎப்டி", "சி.எஃப்.டி", "சென்டி", "யூனிட்", "மூட்டைகள்", "bags.", "cft.", "brass.",
 }
 
@@ -425,6 +425,18 @@ def _challan_sequences(toks: list[str]) -> list[tuple[str, int, int]]:
         else:
             j += 1
     return out
+
+
+def mentions_multiple_entries(text: str) -> bool:
+    """Does one utterance report several deliveries ("Ambuja 380 bag challan 4417 aur UltraTech 250 bag challan 6620")?
+    Then a per-call transcript cross-check is meaningless (it would compare one entry with the other's numbers)."""
+    toks = _tokens(text)
+    if len(_challan_sequences(toks)) > 1:
+        return True
+    if any(_is_marker(toks, j) for j in range(len(toks))):
+        return False  # "400 bag... nahi, 380 bag" is one entry with a correction
+    tagged = [m for m in extract_numbers(text) if m.kind == "quantity" and _unit_tagged(toks, m.end)]
+    return len(tagged) > 1
 
 
 def quantity_with_confidence(text: str) -> tuple[Decimal | None, bool]:

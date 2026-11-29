@@ -43,19 +43,23 @@ _sessions = InMemorySessionService()
 
 @router.websocket("/ws/live")
 async def live(ws: WebSocket, site: str = "PNQ-B", lang: str | None = None, ptt: bool = False,
-               greet: bool = True) -> None:
+               greet: bool = True, user: str | None = None) -> None:
     await ws.accept()
     s = get_settings()
     async with session_factory()() as db:
         site_row = await ledger.get_site(db, site)
         ctx = await ledger.site_context(db, site_row.id)
+        who = await ledger.get_or_create_user(db, user or "Supervisor", "supervisor", site_row.id,
+                                              lang or site_row.language_pref)
+        await db.commit()
     lang = lang or site_row.language_pref
     sid = "S-" + secrets.token_hex(4)
     st = SessionState(session_id=sid, site_id=site_row.id, site_code=site_row.code, site_name=site_row.name,
-                      created_by=site_row.supervisor, lang=lang)
+                      created_by=who.name, lang=lang)
+    st.user_id = who.id
     agent = build_agent(st, ctx, lang)
     runner = Runner(app_name="munshi", agent=agent, session_service=_sessions)
-    await _sessions.create_session(app_name="munshi", user_id=site_row.supervisor, session_id=sid)
+    await _sessions.create_session(app_name="munshi", user_id=who.name, session_id=sid)
     q = LiveRequestQueue()
     st.queue = q
     SESSIONS[sid] = st
@@ -69,11 +73,35 @@ async def live(ws: WebSocket, site: str = "PNQ-B", lang: str | None = None, ptt:
         async with send_lock:
             await ws.send_bytes(b)
 
-    bus.publish("session_start", session_id=sid, site=site_row.code, lang=lang, ptt=ptt, model=s.live_model)
-    await send_json({"type": "status", "state": "ready", "session_id": sid, "site": ctx["site"],
+    bus.publish("session_start", session_id=sid, site=site_row.code, lang=lang, ptt=ptt, model=s.live_model,
+                user=who.name)
+    await send_json({"type": "status", "state": "ready", "session_id": sid, "site": ctx["site"], "user": who.name,
                      "expected_today": ctx["expected_today"], "model": s.live_model, "ptt": ptt})
     if greet:
-        st.say_system(session_start_event(ctx, lang))
+        st.say_system(session_start_event(ctx, lang, who.name))
+
+    vad = {"floor": 300.0, "frames": 0, "last_voice": 0.0, "spoke": False, "awaiting": False}
+
+    def server_vad(chunk: bytes) -> None:
+        import array
+        import math
+
+        a = array.array("h")
+        a.frombytes(chunk[: len(chunk) // 2 * 2])
+        if not a:
+            return
+        rms = math.sqrt(sum(x * x for x in a) / len(a))
+        thr = max(450.0, vad["floor"] * 2.8)
+        if rms > thr:
+            vad["frames"] += 1
+            vad["last_voice"] = time.perf_counter()
+            if vad["frames"] >= 3 and not agent_state["speaking"]:
+                vad["spoke"], vad["awaiting"] = True, True
+        else:
+            vad["frames"] = 0
+            vad["floor"] = vad["floor"] * 0.98 + rms * 0.02
+
+    agent_state = {"speaking": False}
 
     async def upstream() -> None:
         while True:
@@ -82,6 +110,7 @@ async def live(ws: WebSocket, site: str = "PNQ-B", lang: str | None = None, ptt:
                 raise WebSocketDisconnect()
             if msg.get("bytes") is not None:
                 q.send_realtime(types.Blob(mime_type="audio/pcm;rate=16000", data=msg["bytes"]))
+                server_vad(msg["bytes"])
                 continue
             if not msg.get("text"):
                 continue
@@ -109,22 +138,16 @@ async def live(ws: WebSocket, site: str = "PNQ-B", lang: str | None = None, ptt:
                               "then continue the entry.")
             elif kind == "confirm_tap":
                 async with session_factory()() as db:
-                    r = await ledger.commit_entry(db, draft_id=m["draft_id"], session_id=sid, confirmation_text=None,
-                                                  tapped=True, geo=st.geo, policy=policy())
-                bus.publish("commit", session_id=sid, site=st.site_code, draft_id=m["draft_id"], ok=r.get("ok"),
+                    r = await ledger.commit_entry(db, draft_id=m.get("draft_id") or "all", session_id=sid,
+                                                  confirmation_text=None, tapped=True, geo=st.geo,
+                                                  created_by_id=st.user_id, policy=policy())
+                bus.publish("commit", session_id=sid, site=st.site_code, draft_id=m.get("draft_id"), ok=r.get("ok"),
                             code=r.get("code"), via="tap")
                 if r.get("ok"):
-                    if r.get("grn_no"):
-                        st.last_delivery_id = r["delivery_id"]
-                        if r.get("pending_exceptions"):
-                            st.pending_approvals.add(r["delivery_id"])
-                            from app.services import approvals
+                    from app.agent.tools import after_commit
 
-                            await approvals.request(r["delivery_id"], st.site_code, sid)
-                    bus.publish("ledger_changed", site=st.site_code)
-                    st.reset_entry()
-                    await send_json({"type": "posted", **r})
-                st.say_system(f"The supervisor tapped Confirm. commit result: {json.dumps(r, default=str)}. "
+                    await after_commit(st, r)
+                st.say_system(f"The supervisor tapped Confirm. commit result: {json.dumps(r, default=str)[:1500]}. "
                               "Tell them the outcome in one short sentence. Do not call commit_entry again.")
             elif kind == "activity_start":
                 q.send_activity_start()
@@ -132,13 +155,13 @@ async def live(ws: WebSocket, site: str = "PNQ-B", lang: str | None = None, ptt:
                 q.send_activity_end()
             elif kind == "geo":
                 st.geo = {"lat": m.get("lat"), "lng": m.get("lng"), "acc": m.get("acc")}
-            elif kind == "turn_metric":
-                bus.publish("latency", session_id=sid, site=st.site_code, turn_id=st.turn_id,
-                            latency_ms=m.get("latency_ms"), source="client")
+            elif kind == "turn_metric":  # client-side measurement, kept for comparison
+                bus.publish("latency_client", session_id=sid, site=st.site_code, turn_id=st.turn_id,
+                            latency_ms=m.get("latency_ms"))
 
     async def downstream() -> None:
         agent_speaking = False
-        async for ev in runner.run_live(user_id=site_row.supervisor, session_id=sid, live_request_queue=q,
+        async for ev in runner.run_live(user_id=who.name, session_id=sid, live_request_queue=q,
                                         run_config=run_config(ptt)):
             if ev.error_code:
                 await send_json({"type": "error", "code": ev.error_code, "message": ev.error_message})
@@ -162,16 +185,26 @@ async def live(ws: WebSocket, site: str = "PNQ-B", lang: str | None = None, ptt:
             if ev.content and ev.content.parts:
                 for p in ev.content.parts:
                     if p.inline_data and p.inline_data.data and (p.inline_data.mime_type or "").startswith("audio"):
+                        if vad["awaiting"] and vad["spoke"]:
+                            ms = round((time.perf_counter() - vad["last_voice"]) * 1000)
+                            vad["awaiting"] = vad["spoke"] = False
+                            if 0 < ms < 15000:
+                                bus.publish("latency", session_id=sid, site=st.site_code, turn_id=st.turn_id,
+                                            latency_ms=ms, source="server")
+                                await send_json({"type": "latency", "latency_ms": ms})
+                        agent_state["speaking"] = True
                         if not agent_speaking:
                             st.on_agent_speaking()
                             agent_speaking = True
                         await send_bytes(p.inline_data.data)
             if ev.interrupted:
                 agent_speaking = False
+                agent_state["speaking"] = False
                 await send_json({"type": "interrupted"})
                 bus.publish("interrupted", session_id=sid, site=st.site_code, turn_id=st.turn_id)
             if ev.turn_complete:
                 agent_speaking = False
+                agent_state["speaking"] = False
                 await send_json({"type": "turn_complete"})
             if ev.usage_metadata:
                 um = ev.usage_metadata

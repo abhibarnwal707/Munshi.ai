@@ -1,7 +1,14 @@
-"""SQLAlchemy 2 models for the mock ERP. Portable types (JSON, Numeric) so tests run on SQLite and prod on Postgres.
+"""Mock ERP data model (SQLAlchemy 2, portable: SQLite in tests, Postgres in prod).
 
-Ledgers (`inventory_ledger`, `cash_ledger`) are APPEND-ONLY: undo writes compensating rows, never UPDATE/DELETE.
-3-day scope: one line per delivery (delivery_lines folded into deliveries), see docs/decisions.md.
+Design (v2, 2026-11-29):
+- users: supervisors / PMs / accounts. Every write records WHO did it.
+- purchase_orders -> po_lines -> po_schedules: big POs delivered in dated instalments. Deliveries consume schedules,
+  so "expected today" is real and a second truck the same day is not wrongly compared to an already-met schedule.
+- grns (header: vendor + challan + truck + photo) -> grn_lines (one per item on the challan).
+  A challan is unique per vendor while posted (posted_key); the same vendor with a NEW challan is a normal delivery.
+- approvals: one approval request per GRN (covers all its exceptions), with assignee, decider, time and note.
+- inventory_ledger and cash_ledger are APPEND-ONLY: opening balances, receipts, site issues (consumption), reversals.
+- audit_events: durable, human-readable trail of every business action (posted, reversed, blocked, decided...).
 """
 
 from __future__ import annotations
@@ -32,9 +39,22 @@ class Site(Base):
     code: Mapped[str] = mapped_column(String(32), unique=True)
     name: Mapped[str] = mapped_column(String(128))
     city: Mapped[str] = mapped_column(String(64))
+    address: Mapped[str] = mapped_column(String(256), default="")
     language_pref: Mapped[str] = mapped_column(String(8))  # hi | ta | en
-    supervisor: Mapped[str] = mapped_column(String(64))
-    pm_name: Mapped[str] = mapped_column(String(64))
+    lat: Mapped[float | None] = mapped_column(nullable=True)
+    lng: Mapped[float | None] = mapped_column(nullable=True)
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(64))
+    role: Mapped[str] = mapped_column(String(16))  # supervisor | pm | accounts | admin
+    site_id: Mapped[int | None] = mapped_column(ForeignKey("sites.id"), nullable=True)
+    phone: Mapped[str] = mapped_column(String(20), default="")
+    language: Mapped[str] = mapped_column(String(8), default="hi")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Worker(Base):
@@ -43,7 +63,7 @@ class Worker(Base):
     site_id: Mapped[int] = mapped_column(ForeignKey("sites.id"))
     name: Mapped[str] = mapped_column(String(64))
     aliases: Mapped[list[Any]] = mapped_column(JSON, default=list)
-    role: Mapped[str] = mapped_column(String(32))  # mistri | mason | mazdoor | helper | supervisor
+    role: Mapped[str] = mapped_column(String(32))  # mistri | mason | mazdoor | helper
     daily_rate: Mapped[Decimal] = mapped_column(MONEY)
 
 
@@ -53,6 +73,8 @@ class Vendor(Base):
     name: Mapped[str] = mapped_column(String(128))
     aliases: Mapped[list[Any]] = mapped_column(JSON, default=list)
     gstin: Mapped[str] = mapped_column(String(20))
+    phone: Mapped[str] = mapped_column(String(20), default="")
+    category: Mapped[str] = mapped_column(String(32), default="")
     reliability_score: Mapped[float] = mapped_column(default=1.0)
 
 
@@ -62,7 +84,7 @@ class Item(Base):
     name: Mapped[str] = mapped_column(String(128))
     aliases: Mapped[list[Any]] = mapped_column(JSON, default=list)
     uom: Mapped[str] = mapped_column(String(16))  # base uom: bag | kg | cft | nos
-    category: Mapped[str] = mapped_column(String(32))  # cement | steel | sand | aggregate | bricks
+    category: Mapped[str] = mapped_column(String(32))
 
 
 class PurchaseOrder(Base):
@@ -71,8 +93,10 @@ class PurchaseOrder(Base):
     site_id: Mapped[int] = mapped_column(ForeignKey("sites.id"))
     vendor_id: Mapped[int] = mapped_column(ForeignKey("vendors.id"))
     po_no: Mapped[str] = mapped_column(String(32), unique=True)
-    status: Mapped[str] = mapped_column(String(16), default="open")
+    status: Mapped[str] = mapped_column(String(16), default="open")  # open | closed
+    approved_by: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    valid_till: Mapped[date | None] = mapped_column(Date, nullable=True)
 
 
 class POLine(Base):
@@ -84,8 +108,17 @@ class POLine(Base):
     qty_received: Mapped[Decimal] = mapped_column(QTY, default=Decimal(0))
     rate: Mapped[Decimal] = mapped_column(MONEY)
     tolerance_pct: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal(0))
-    scheduled_qty: Mapped[Decimal | None] = mapped_column(QTY, nullable=True)
-    scheduled_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+
+class POSchedule(Base):
+    """Dated delivery instalment of a PO line. Deliveries consume the earliest open instalment due <= today."""
+    __tablename__ = "po_schedules"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    po_line_id: Mapped[int] = mapped_column(ForeignKey("po_lines.id"))
+    due_date: Mapped[date] = mapped_column(Date)
+    qty: Mapped[Decimal] = mapped_column(QTY)
+    qty_received: Mapped[Decimal] = mapped_column(QTY, default=Decimal(0))
+    status: Mapped[str] = mapped_column(String(16), default="open")  # open | partial | fulfilled
 
 
 class RateContract(Base):
@@ -98,49 +131,49 @@ class RateContract(Base):
     valid_to: Mapped[date] = mapped_column(Date)
 
 
-class StockParam(Base):
-    """Opening stock + average daily consumption per site/item (drives the stock-low nudge, plan F4)."""
-    __tablename__ = "stock_params"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    site_id: Mapped[int] = mapped_column(ForeignKey("sites.id"))
-    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
-    opening_stock: Mapped[Decimal] = mapped_column(QTY)
-    avg_daily_use: Mapped[Decimal] = mapped_column(QTY)
-
-
-class Delivery(Base):
-    """GRN header + its single line. Status: draft | posted | discarded | reversed.
-    approval_status: none | pending | approved | rejected | auto_accepted."""
-    __tablename__ = "deliveries"
+class GRN(Base):
+    """Goods receipt header. status: draft | posted | discarded | reversed.
+    approval_status: none | pending | approved | rejected | auto_accepted | void."""
+    __tablename__ = "grns"
     id: Mapped[int] = mapped_column(primary_key=True)
     grn_no: Mapped[int | None] = mapped_column(Integer, unique=True, nullable=True)
     site_id: Mapped[int] = mapped_column(ForeignKey("sites.id"))
     vendor_id: Mapped[int] = mapped_column(ForeignKey("vendors.id"))
-    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
-    po_line_id: Mapped[int | None] = mapped_column(ForeignKey("po_lines.id"), nullable=True)
+    po_id: Mapped[int | None] = mapped_column(ForeignKey("purchase_orders.id"), nullable=True)
     challan_no: Mapped[str] = mapped_column(String(32))
     truck_no: Mapped[str | None] = mapped_column(String(20), nullable=True)
     photo_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     status: Mapped[str] = mapped_column(String(16), default="draft")
     approval_status: Mapped[str] = mapped_column(String(16), default="none")
     payment_hold: Mapped[bool] = mapped_column(Boolean, default=False)
-    # Idempotency: "vendor_id:challan_no" while posted; NULL when draft/reversed. UNIQUE blocks double-posting.
-    posted_key: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    posted_key: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)  # vendor:challan while posted
     session_id: Mapped[str] = mapped_column(String(64))
     created_by: Mapped[str] = mapped_column(String(64))
-    uom: Mapped[str] = mapped_column(String(16))
-    qty_spoken: Mapped[Decimal] = mapped_column(QTY)
-    qty_challan: Mapped[Decimal | None] = mapped_column(QTY, nullable=True)
-    qty_po_open: Mapped[Decimal | None] = mapped_column(QTY, nullable=True)
-    qty_accepted: Mapped[Decimal] = mapped_column(QTY)
-    rate: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     next_action: Mapped[str] = mapped_column(String(24))
     readback: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     evaluation: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
-    evidence: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # F1: transcripts, geo, confirm words
+    evidence: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    value_inr: Mapped[Decimal] = mapped_column(MONEY, default=Decimal(0))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     reversed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reversal_reason: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+
+class GRNLine(Base):
+    __tablename__ = "grn_lines"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    grn_id: Mapped[int] = mapped_column(ForeignKey("grns.id"))
+    line_no: Mapped[int] = mapped_column(Integer)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
+    po_line_id: Mapped[int | None] = mapped_column(ForeignKey("po_lines.id"), nullable=True)
+    schedule_id: Mapped[int | None] = mapped_column(ForeignKey("po_schedules.id"), nullable=True)
+    uom: Mapped[str] = mapped_column(String(16))
+    qty_spoken: Mapped[Decimal] = mapped_column(QTY)
+    qty_challan: Mapped[Decimal | None] = mapped_column(QTY, nullable=True)
+    qty_accepted: Mapped[Decimal] = mapped_column(QTY)
+    rate: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
 
 
 class InventoryLedger(Base):
@@ -149,8 +182,9 @@ class InventoryLedger(Base):
     site_id: Mapped[int] = mapped_column(ForeignKey("sites.id"))
     item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
     delta: Mapped[Decimal] = mapped_column(QTY)
-    ref_type: Mapped[str] = mapped_column(String(24))  # grn | grn_reversal
-    ref_id: Mapped[int] = mapped_column(Integer)
+    ref_type: Mapped[str] = mapped_column(String(24))  # opening | grn | grn_reversal | issue
+    ref_id: Mapped[int] = mapped_column(Integer, default=0)
+    note: Mapped[str] = mapped_column(String(128), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -163,7 +197,7 @@ class CashLedger(Base):
     note: Mapped[str] = mapped_column(Text, default="")
     photo_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     session_id: Mapped[str] = mapped_column(String(64))
-    ref_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # for reversals
+    created_by: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -176,32 +210,63 @@ class Attendance(Base):
     role_counts: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     absent: Mapped[list[Any]] = mapped_column(JSON, default=list)
     session_id: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class ExceptionRecord(Base):
     __tablename__ = "exceptions"
     id: Mapped[int] = mapped_column(primary_key=True)
-    delivery_id: Mapped[int] = mapped_column(ForeignKey("deliveries.id"))
+    grn_id: Mapped[int] = mapped_column(ForeignKey("grns.id"))
+    line_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
     type: Mapped[str] = mapped_column(String(32))
     severity: Mapped[str] = mapped_column(String(8))
     details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     status: Mapped[str] = mapped_column(String(16), default="open")  # open|approved|rejected|auto_accepted|void
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Approval(Base):
+    """One approval request per GRN with approval-type exceptions. The PM's decision is recorded here."""
+    __tablename__ = "approvals"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    grn_id: Mapped[int] = mapped_column(ForeignKey("grns.id"))
+    site_id: Mapped[int] = mapped_column(ForeignKey("sites.id"))
+    reasons: Mapped[list[Any]] = mapped_column(JSON, default=list)  # exception types
+    summary: Mapped[str] = mapped_column(Text, default="")
+    value_at_risk_inr: Mapped[Decimal] = mapped_column(MONEY, default=Decimal(0))
+    requested_by: Mapped[str] = mapped_column(String(64))
+    assigned_to: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | approved | rejected | void
     decided_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AuditEvent(Base):
+    __tablename__ = "audit_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    site_id: Mapped[int | None] = mapped_column(ForeignKey("sites.id"), nullable=True)
+    actor: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(32))  # grn_posted | grn_reversed | duplicate_blocked | approval_* ...
+    entity: Mapped[str] = mapped_column(String(16), default="grn")
+    entity_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Draft(Base):
-    """Two-phase drafts for non-delivery writes (attendance, expense). Deliveries draft in `deliveries` itself."""
+    """Two-phase drafts for non-delivery writes (attendance, expense). Deliveries draft in `grns` itself."""
     __tablename__ = "drafts"
     id: Mapped[int] = mapped_column(primary_key=True)
-    kind: Mapped[str] = mapped_column(String(16))  # attendance | expense
+    kind: Mapped[str] = mapped_column(String(16))
     site_id: Mapped[int] = mapped_column(ForeignKey("sites.id"))
     session_id: Mapped[str] = mapped_column(String(64))
     created_by: Mapped[str] = mapped_column(String(64))
     payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
-    status: Mapped[str] = mapped_column(String(16), default="draft")  # draft | posted | discarded
-    ref_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # id of the posted row
+    status: Mapped[str] = mapped_column(String(16), default="draft")
+    ref_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

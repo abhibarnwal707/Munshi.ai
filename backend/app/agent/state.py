@@ -33,7 +33,8 @@ class SessionState:
     last_challan: dict[str, Any] | None = None
     last_challan_photo: str | None = None
     last_truck: str | None = None
-    last_delivery_id: int | None = None
+    last_delivery_id: int | None = None  # last posted GRN id
+    user_id: int | None = None
     pending_approvals: set[int] = field(default_factory=set)
     geo: dict[str, Any] | None = None
     turn_id: int = 0

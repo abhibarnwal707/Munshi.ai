@@ -40,3 +40,14 @@
 - Schema via `Base.metadata.create_all` + seed script (no Alembic) for the 3-day build.
 - Fuzzy scoring uses rapidfuzz WRatio only; token_set_ratio scored subsets ('cement' ⊂ 'ppc cement') as 100 and caused OPC/PPC ties.
 - Generic cement/sariya words are resolved by the vendor's open PO lines; if still ambiguous → CLARIFY.
+
+## 2026-11-29: Data model v2 (user feedback: names, multiple entries, duplicates, approver records)
+- **users** table (supervisor / pm / accounts). The supervisor signs in by name on `/site` and Munshi greets them by name. Every GRN, approval, decision and audit row stores who did it.
+- **GRN header + lines**: one challan can carry several items (`match_delivery(vendor, challan_no, lines[])`). **Session basket**: several deliveries in one utterance become several drafts, read back together, committed with one "haan" (`commit_entry(draft_ids="all")`). A new match with the same vendor and the same challan or the same items replaces its draft (a correction); otherwise it adds a draft.
+- **PO schedules**: big POs with dated instalments. One truck closes one instalment, and a shortfall is a separate claim via the approval. Hence a second truck the same day with a NEW challan is a normal delivery. Previously it was compared against an exhausted PO and a stale "expected today".
+- **Duplicates**: same vendor + same challan → BLOCK (names the original GRN, date, who). Same vendor + item + qty + truck within 24 h (3 h without a truck) under a NEW challan → **SUSPECTED_DUPLICATE** → PM (re-billing fraud pattern).
+- **approvals** table: one request per GRN, assigned to the site PM, with reasons, value at risk, decided_by, decided_at and note. The PM screen has Pending + History tabs. **audit_events**: a durable business trail (posted, reversed, blocked, requested, approved/rejected, attendance, petty cash).
+- **Stock** = opening + receipts − daily site issues (append-only `inventory_ledger`). Days left use the last 14 days of issues.
+- Seed: 30 days of operations (88 GRNs, 6 PM decisions incl. one rejection with payment hold, daily issues, 14 days attendance, petty cash), 7 users; today's instalments open; next GRN #1027.
+- Latency for the console is measured **server-side** (energy VAD on incoming audio → first agent audio byte). The browser figure is kept as `latency_client` for comparison (it failed to fire for the user).
+- `drop_all` reflects the live schema so resets also remove tables from older versions.

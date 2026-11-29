@@ -42,6 +42,14 @@ SCENARIOS: dict[str, dict[str, Any]] = {
         "haan, theek hai.",
     ], "expect_tools": ["read_challan", "match_delivery", "commit_entry"], "expect_posted": True,
         "expect_action": "POST_WITH_APPROVAL"},
+    "multi": {"site": "PNQ-B", "turns": [
+        "Do truck aaye hain. Ambuja ka 380 bag cement, challan 4 4 1 7, aur UltraTech ka 250 bag PPC, challan 6 6 2 0.",
+        "haan, dono save karo.",
+    ], "expect_tools": ["match_delivery", "commit_entry"], "expect_posted": True, "expect_grns": 2},
+    "multiline": {"site": "PNQ-B", "turns": [
+        "Tata ka truck aaya, ek hi challan 3 0 1 7 pe 3 ton 12 mm sariya aur 2.5 ton 16 mm sariya.",
+        "haan, karo.",
+    ], "expect_tools": ["match_delivery", "commit_entry"], "expect_posted": True, "expect_lines": 2},
     "summary": {"site": "PNQ-B", "turns": ["Aaj kya kya aaya?"], "expect_tools": ["today_summary"],
                 "expect_posted": False},
 }
@@ -52,7 +60,10 @@ async def run(url: str, name: str) -> bool:
     tools: list[str] = []
     actions: list[str] = []
     posted = False
-    async with websockets.connect(f"{url}?site={sc['site']}&greet=false", max_size=None) as ws:
+    user = "Imran Shaikh" if sc["site"] == "PNQ-B" else "Kavitha Raman"
+    grns: list[int] = []
+    async with websockets.connect(f"{url}?site={sc['site']}&greet=false&user={user.replace(' ', '%20')}",
+                                  max_size=None) as ws:
         ready = json.loads(await ws.recv())
         print(f"== {name} session={ready.get('session_id')} model={ready.get('model')}")
         if sc.get("photo"):
@@ -94,6 +105,9 @@ async def run(url: str, name: str) -> bool:
                           f"exc={[e['type'] for e in r.get('exceptions', [])]}")
                 elif m["type"] == "posted":
                     posted = True
+                    for x in (m.get("results") or [m]):
+                        if x.get("grn_no"):
+                            grns.append(x["grn_no"])
                 elif m["type"] == "error":
                     print("    ERROR", m)
                 elif m["type"] == "turn_complete":
@@ -101,6 +115,9 @@ async def run(url: str, name: str) -> bool:
             fa = f"{first_audio:.2f}s" if first_audio else "-"
             print(f"  MUNSHI ({fa}): {''.join(agent_text)}")
     ok = all(t in tools for t in sc["expect_tools"]) and posted == sc["expect_posted"]
+    if "expect_grns" in sc:
+        ok = ok and len(set(grns)) == sc["expect_grns"]
+    print(f"  GRNs posted: {sorted(set(grns))}")
     if "expect_action" in sc:
         ok = ok and sc["expect_action"] in actions
     print(f"  => {'PASS' if ok else 'FAIL'} tools={tools} actions={actions} posted={posted}\n")

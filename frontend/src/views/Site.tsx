@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { CameraOverlay } from '../components/Camera'
+import { SignIn, clearIdentity, loadIdentity, type Identity } from '../components/SignIn'
 import { ReadbackCard, type Card } from '../components/ReadbackCard'
 import { uploadPhoto, fmtMs, latencyTone } from '../lib/api'
 import { feedback } from '../lib/feedback'
@@ -28,7 +29,9 @@ function detectLang(text: string, fallback: string) {
 
 export default function Site() {
   const [params] = useSearchParams()
-  const site = params.get('site') ?? 'PNQ-B'
+  const [me, setMe] = useState<Identity | null>(() => loadIdentity('supervisor'))
+  const site = me?.site ?? params.get('site') ?? 'PNQ-B'
+  const [basket, setBasket] = useState<any[]>([])
   const [status, setStatus] = useState<Status>('idle')
   const [siteInfo, setSiteInfo] = useState<{ name: string; language: string; supervisor: string } | null>(null)
   const [bubbles, setBubbles] = useState<Bubble[]>([])
@@ -89,6 +92,9 @@ export default function Site() {
         }
         break
       }
+      case 'basket':
+        setBasket(m.basket ?? [])
+        break
       case 'draft': {
         const c: Card = { kind: m.kind ?? 'delivery', draft_id: m.draft_id, readback: m.readback, next_action: m.next_action,
           exceptions: m.exceptions ?? [], previous: prevDraft.current?.kind === 'delivery' ? prevDraft.current.readback : undefined }
@@ -97,6 +103,7 @@ export default function Site() {
         break
       }
       case 'posted':
+        setBasket([])
         setCard((c) => ({ ...(c ?? { kind: 'delivery', readback: {} }), kind: c?.kind === 'attendance' || c?.kind === 'expense' ? c.kind : 'posted', posted: m, postedAt: Date.now() }))
         prevDraft.current = null
         feedback(m.pending_exceptions?.length ? 'pending' : 'posted')
@@ -106,7 +113,7 @@ export default function Site() {
         feedback('undo')
         break
       case 'cleared':
-        setCard(null); prevDraft.current = null
+        setCard(null); prevDraft.current = null; setBasket([])
         break
       case 'approval':
         setCard((c) => (c && c.posted?.delivery_id === m.delivery_id ? { ...c, approval: m } : c))
@@ -134,7 +141,7 @@ export default function Site() {
     })
     client.current = c
     try {
-      await c.start({ site, ptt, mic })
+      await c.start({ site, ptt, mic, user: me?.name ?? '' })
       navigator.geolocation?.getCurrentPosition((p) => c.json({ type: 'geo', lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }), () => {}, { timeout: 8000 })
     } catch (e) {
       setStatus('error')
@@ -153,6 +160,7 @@ export default function Site() {
   }
 
   const live = status === 'ready' || status === 'reconnecting'
+  if (!me) return <SignIn role="supervisor" defaultSite={params.get('site') ?? undefined} onDone={setMe} />
   const t = T[(lang as keyof typeof T)] ?? T.hi
   const sorted = [...lats].sort((a, b) => a - b)
   const p50 = sorted.length ? sorted[Math.floor((sorted.length - 1) / 2)] : null
@@ -164,7 +172,8 @@ export default function Site() {
         <div className="flex items-center justify-between">
           <div className="min-w-0">
             <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-saffron">AI Munshi</div>
-            <div className="truncate text-lg font-bold">{siteInfo?.name ?? 'Sunrise Residency'}</div>
+            <div className="truncate text-lg font-bold">{siteInfo?.name ?? (site === 'MAA-C' ? 'Tower C · Chennai' : 'Tower B · Pune')}</div>
+            <button disabled={live} onClick={() => { clearIdentity('supervisor'); setMe(null) }} className="text-xs text-white/70 underline-offset-2 hover:underline disabled:no-underline">👷 {me.name} · change</button>
           </div>
           <div className={`h-3 w-3 shrink-0 rounded-full ${status === 'ready' ? 'bg-ok' : status === 'reconnecting' || status === 'connecting' ? 'bg-warn animate-pulse' : status === 'error' ? 'bg-bad' : 'bg-white/30'}`} title={status} />
         </div>
@@ -195,6 +204,20 @@ export default function Site() {
             </div>
           </div>
         ))}
+        {basket.length > 1 && (
+          <div className="slide-in rounded-2xl border-2 border-dashed border-saffron bg-saffron/5 p-3">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-sm font-bold uppercase tracking-wide text-saffron-d">🧺 {basket.length} entries waiting</span>
+              <button className="rounded-lg bg-ink px-3 py-2 text-sm font-bold text-white" onClick={() => client.current?.json({ type: 'confirm_tap', draft_id: 'all' })}>Confirm all ✓</button>
+            </div>
+            {basket.map((b) => (
+              <div key={b.draft_id} className="flex justify-between border-t border-saffron/20 py-1.5 text-[15px]">
+                <span><b>{b.vendor?.split(' ')[0]}</b> · {b.lines.map((l: any) => `${l.qty} ${l.uom} ${l.item ?? ''}`).join(' + ')}</span>
+                <span className="tabular text-muted">#{b.challan_no}</span>
+              </div>
+            ))}
+          </div>
+        )}
         {card && <ReadbackCard card={card} onConfirm={(id) => client.current?.json({ type: 'confirm_tap', draft_id: id })}
           onUndo={() => client.current?.sendText('Last entry undo karo')} onClose={() => setCard(null)} />}
         {tools.length > 0 && (

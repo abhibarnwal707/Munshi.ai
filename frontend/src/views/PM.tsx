@@ -1,93 +1,137 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { SignIn, clearIdentity, loadIdentity, type Identity } from '../components/SignIn'
 import { api, useEvents, type BusEvent } from '../lib/api'
 import { feedback } from '../lib/feedback'
 
-type Approval = Record<string, any>
-const EXC: Record<string, string> = { SHORTAGE: 'Shortage', OVER_RATE: 'Over rate', TRUCK_MISMATCH: 'Truck mismatch' }
+type Ap = Record<string, any>
+const REASON: Record<string, { label: string; icon: string }> = {
+  SHORTAGE: { label: 'Short supply', icon: '📉' }, OVER_RATE: { label: 'Rate above contract', icon: '💸' },
+  TRUCK_MISMATCH: { label: 'Truck mismatch', icon: '🚚' }, SUSPECTED_DUPLICATE: { label: 'Possible double billing', icon: '♊' },
+}
+const inr = (v?: number | null) => (v == null ? '—' : `₹${Math.round(v).toLocaleString('en-IN')}`)
+const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—')
 
 export default function PM() {
-  const [items, setItems] = useState<Approval[]>([])
+  const [me, setMe] = useState<Identity | null>(() => loadIdentity('pm'))
+  const [tab, setTab] = useState<'pending' | 'history'>('pending')
+  const [items, setItems] = useState<Ap[]>([])
   const [notes, setNotes] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState<number | null>(null)
   const [zoom, setZoom] = useState<string | null>(null)
   const first = useRef(true)
 
-  const load = useCallback(async () => setItems(await api<Approval[]>('/api/approvals')), [])
+  const load = useCallback(async () => {
+    if (!me) return
+    setItems(await api<Ap[]>(`/api/approvals?site=${me.site}&status=all&limit=60`))
+  }, [me])
   useEffect(() => { load(); if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission() }, [load])
-
   useEvents((e: BusEvent) => {
     if (e.kind === 'approval_requested' && !first.current) {
       feedback('pending')
       if ('Notification' in window && Notification.permission === 'granted' && document.hidden)
-        new Notification('AI Munshi: approval needed', { body: `Exception at ${e.site}`, tag: `d${e.delivery_id}` })
+        new Notification('AI Munshi: approval needed', { body: `New exception at ${e.site}`, tag: `g${e.grn_id}` })
     }
     if (['approval_requested', 'human_decision', 'ledger_changed', 'demo_reset'].includes(e.kind)) load()
   }, 0)
   useEffect(() => { const t = setTimeout(() => (first.current = false), 1500); return () => clearTimeout(t) }, [])
 
-  async function decide(id: number, decision: 'approved' | 'rejected') {
-    setBusy(id)
+  if (!me) return <SignIn role="pm" onDone={setMe} />
+
+  async function decide(a: Ap, decision: 'approved' | 'rejected') {
+    setBusy(a.approval_id)
     try {
-      await api(`/api/approvals/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ decision, by: 'Anita Desai (PM)', note: notes[id] || null }) })
+      await api(`/api/approvals/${a.approval_id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision, by: me!.name, note: notes[a.approval_id] || null }) })
       feedback(decision === 'approved' ? 'posted' : 'blocked')
       await load()
     } finally { setBusy(null) }
   }
 
-  const pending = items.filter((a) => a.approval_status === 'pending')
-  const decided = items.filter((a) => a.approval_status !== 'pending')
+  const pending = items.filter((a) => a.approval.status === 'pending')
+  const decided = items.filter((a) => a.approval.status !== 'pending')
+  const approvedN = decided.filter((a) => a.approval.status === 'approved').length
 
   return (
     <div className="mx-auto min-h-full max-w-md bg-paper pb-10">
-      <header className="sticky top-0 z-10 bg-ink px-4 py-4 text-white">
-        <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-saffron">AI Munshi · PM</div>
-        <div className="text-xl font-bold">Approvals ({pending.length})</div>
+      <header className="sticky top-0 z-10 bg-ink px-4 pb-0 pt-4 text-white">
+        <div className="flex items-center justify-between">
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-saffron">AI Munshi · Approvals</div>
+            <div className="text-lg font-bold">{me.name}</div>
+          </div>
+          <button className="text-xs text-white/70" onClick={() => { clearIdentity('pm'); setMe(null) }}>switch</button>
+        </div>
+        <div className="mt-3 flex">
+          {(['pending', 'history'] as const).map((t) => (
+            <button key={t} onClick={() => setTab(t)}
+              className={`flex-1 border-b-4 pb-2 text-sm font-bold ${tab === t ? 'border-saffron text-white' : 'border-transparent text-white/50'}`}>
+              {t === 'pending' ? `Pending (${pending.length})` : `History (${decided.length})`}
+            </button>
+          ))}
+        </div>
       </header>
-      <div className="space-y-4 p-3">
-        {pending.length === 0 && <div className="rounded-xl bg-card p-6 text-center text-muted">No pending exceptions. ✓</div>}
-        {pending.map((a) => (
-          <div key={a.delivery_id} className="slide-in overflow-hidden rounded-2xl bg-card shadow-md">
-            <div className="border-l-8 border-saffron bg-saffron/10 p-4">
-              <div className="text-lg font-bold text-saffron-d">
-                {a.exceptions.filter((e: any) => e.status === 'open').map((e: any) => EXC[e.type] ?? e.type).join(' + ')} at {a.site?.split('–')[1]?.trim() ?? a.site}
+
+      {tab === 'pending' && (
+        <div className="space-y-4 p-3">
+          {pending.length === 0 && <div className="rounded-xl bg-card p-8 text-center text-muted"><div className="text-4xl">✅</div>No pending exceptions</div>}
+          {pending.map((a) => (
+            <div key={a.approval_id} className="slide-in overflow-hidden rounded-2xl bg-card shadow-md">
+              <div className="border-l-8 border-saffron bg-saffron/10 p-4">
+                <div className="flex flex-wrap gap-2">
+                  {a.approval.reasons.map((r: string) => (
+                    <span key={r} className="rounded-full bg-saffron px-2.5 py-1 text-xs font-bold text-white">{REASON[r]?.icon} {REASON[r]?.label ?? r}</span>
+                  ))}
+                  <span className="ml-auto text-sm font-bold text-saffron-d">at risk {inr(a.approval.value_at_risk_inr)}</span>
+                </div>
+                <div className="mt-2 text-[15px] leading-snug">{a.approval.summary}</div>
+                <div className="mt-1 text-sm text-muted">GRN #{a.grn_no} · {a.vendor} · challan {a.challan_no}{a.truck_no ? ` · ${a.truck_no}` : ''}</div>
               </div>
-              <div className="mt-1 text-[15px]">
-                {a.exceptions.filter((e: any) => e.status === 'open').map((e: any) => (
-                  <div key={e.id}>{e.message_en}</div>
-                ))}
+              <div className="grid grid-cols-[1fr_auto] gap-3 p-4 text-[15px]">
+                <div className="space-y-1">
+                  {a.lines.map((l: any) => (
+                    <div key={l.line_no}><b>{l.qty} {l.uom}</b> {l.item}{l.po_expected_today != null && <span className="text-muted"> · PO {l.po_expected_today}</span>}</div>
+                  ))}
+                  <div className="text-sm text-muted">Logged by <b>{a.approval.requested_by}</b> · {when(a.posted_at)}</div>
+                  <div className="text-sm">Vendor: reliability <b>{Math.round(a.vendor_reliability * 100)}%</b>{a.vendor_issues_30d > 0 && <> · <b>{a.vendor_issues_30d}</b> issues in 30 days</>}</div>
+                  <div className="text-sm text-muted">Heard: “{a.evidence?.confirm_transcript ?? (a.evidence?.tapped ? 'tapped Confirm' : '—')}”{a.evidence?.geo?.lat && ' · 📍 on site'}</div>
+                </div>
+                {a.photo_id ? <img src={`/api/photos/${a.photo_id}`} onClick={() => setZoom(a.photo_id)} className="h-24 w-20 cursor-zoom-in rounded-lg object-cover" />
+                  : <div className="grid h-24 w-20 place-items-center rounded-lg bg-ink/5 text-center text-[11px] text-muted">voice only</div>}
               </div>
-              <div className="mt-1 text-sm text-muted">{a.vendor} · {a.item} · challan {a.challan_no} · GRN #{a.grn_no} · logged by {a.created_by}</div>
+              <div className="space-y-2 px-4 pb-4">
+                <input className="w-full rounded-lg border border-line px-3 py-2" placeholder="Note, e.g. raise debit note"
+                  value={notes[a.approval_id] ?? ''} onChange={(e) => setNotes({ ...notes, [a.approval_id]: e.target.value })} />
+                <div className="flex gap-3">
+                  <button disabled={busy === a.approval_id} className="h-14 flex-1 rounded-xl bg-ok text-lg font-bold text-white disabled:opacity-50" onClick={() => decide(a, 'approved')}>Approve</button>
+                  <button disabled={busy === a.approval_id} className="h-14 flex-1 rounded-xl bg-bad text-lg font-bold text-white disabled:opacity-50" onClick={() => decide(a, 'rejected')}>Reject</button>
+                </div>
+                <div className="text-center text-[11px] text-muted">Reject = accept the goods but put the vendor's payment on hold</div>
+              </div>
             </div>
-            {a.photo_id ? (
-              <img src={`/api/photos/${a.photo_id}`} onClick={() => setZoom(a.photo_id)} className="h-44 w-full cursor-zoom-in object-cover" alt="challan" />
-            ) : <div className="grid h-20 place-items-center bg-ink/5 text-sm text-muted">No photo (voice-only entry)</div>}
-            <div className="space-y-1 p-4 text-[15px]">
-              <div><b>Agent note:</b> PO expected {a.po_expected ?? '—'}, received {a.qty_accepted} {a.uom}.
-                {a.vendor_shortages_30d > 0 && <> Vendor short-supplied <b>{a.vendor_shortages_30d}×</b> in the last 30 days.</>}
-                {' '}Reliability {(a.vendor_reliability * 100).toFixed(0)}%.</div>
-              <div className="text-sm text-muted">
-                Evidence: “{a.evidence?.confirm_transcript ?? (a.evidence?.tapped ? 'tapped Confirm' : '—')}”
-                {a.evidence?.geo?.lat && <> · 📍 {a.evidence.geo.lat.toFixed(4)}, {a.evidence.geo.lng.toFixed(4)}</>}
-                {a.posted_at && <> · {new Date(a.posted_at).toLocaleTimeString()}</>}
+          ))}
+        </div>
+      )}
+
+      {tab === 'history' && (
+        <div className="space-y-2 p-3">
+          <div className="rounded-xl bg-card p-3 text-sm">
+            <b>{decided.length}</b> decisions · <span className="text-ok">{approvedN} approved</span> · <span className="text-bad">{decided.length - approvedN} rejected</span>
+          </div>
+          {decided.map((a) => (
+            <div key={a.approval_id} className="rounded-xl bg-card p-3 text-sm shadow-sm">
+              <div className="flex items-center justify-between">
+                <span className="font-bold">GRN #{a.grn_no} · {a.vendor.split(' ')[0]}</span>
+                <span className={`rounded-full px-2 py-0.5 text-xs font-bold text-white ${a.approval.status === 'approved' ? 'bg-ok' : 'bg-bad'}`}>
+                  {a.approval.status}{a.payment_hold ? ' · payment hold' : ''}
+                </span>
               </div>
-              <input className="mt-2 w-full rounded-lg border border-line px-3 py-2" placeholder="Note (optional), e.g. raise debit note"
-                value={notes[a.delivery_id] ?? ''} onChange={(e) => setNotes({ ...notes, [a.delivery_id]: e.target.value })} />
-              <div className="flex gap-3 pt-2">
-                <button disabled={busy === a.delivery_id} className="h-14 flex-1 rounded-xl bg-ok text-lg font-bold text-white disabled:opacity-50" onClick={() => decide(a.delivery_id, 'approved')}>Approve</button>
-                <button disabled={busy === a.delivery_id} className="h-14 flex-1 rounded-xl bg-bad text-lg font-bold text-white disabled:opacity-50" onClick={() => decide(a.delivery_id, 'rejected')}>Reject</button>
-              </div>
+              <div className="mt-1 text-muted">{a.approval.reasons.map((r: string) => REASON[r]?.label ?? r).join(', ')} · {inr(a.approval.value_at_risk_inr)}</div>
+              <div className="mt-1">👤 <b>{a.approval.decided_by}</b> · {when(a.approval.decided_at)}{a.approval.note && <> · “{a.approval.note}”</>}</div>
+              <div className="text-xs text-muted">requested by {a.approval.requested_by} · {when(a.approval.requested_at)}</div>
             </div>
-          </div>
-        ))}
-        {decided.length > 0 && <div className="px-1 pt-4 text-sm font-semibold uppercase tracking-wide text-muted">Decided</div>}
-        {decided.map((a) => (
-          <div key={a.delivery_id} className="flex items-center justify-between rounded-xl bg-card px-4 py-3 text-sm">
-            <span>GRN #{a.grn_no} · {a.vendor} · {a.qty_accepted} {a.uom}</span>
-            <span className={`rounded-full px-2 py-0.5 font-semibold text-white ${a.approval_status === 'approved' ? 'bg-ok' : 'bg-bad'}`}>{a.approval_status}{a.payment_hold ? ' · hold' : ''}</span>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
       {zoom && <div className="fixed inset-0 z-50 grid place-items-center bg-black/90 p-2" onClick={() => setZoom(null)}><img src={`/api/photos/${zoom}`} className="max-h-full max-w-full" /></div>}
     </div>
   )

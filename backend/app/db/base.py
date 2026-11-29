@@ -32,10 +32,19 @@ async def create_all(engine: AsyncEngine | None = None) -> None:
 
 
 async def drop_all(engine: AsyncEngine | None = None) -> None:
+    """Drop EVERY table in the database (reflected), including ones from older schema versions."""
+    from sqlalchemy import MetaData
+
     eng = engine or _engine
     assert eng is not None
+
+    def _drop(conn: object) -> None:
+        live = MetaData()
+        live.reflect(bind=conn)  # type: ignore[arg-type]
+        live.drop_all(bind=conn)  # type: ignore[arg-type]
+
     async with eng.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
+        await conn.run_sync(_drop)
 
 
 def engine() -> AsyncEngine:

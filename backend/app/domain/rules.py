@@ -40,9 +40,13 @@ class ExceptionType(StrEnum):
     SHORTAGE = "SHORTAGE"
     OVER_RATE = "OVER_RATE"
     TRUCK_MISMATCH = "TRUCK_MISMATCH"
+    SUSPECTED_DUPLICATE = "SUSPECTED_DUPLICATE"
 
 
-APPROVAL_TYPES = {ExceptionType.SHORTAGE, ExceptionType.OVER_RATE, ExceptionType.TRUCK_MISMATCH}
+APPROVAL_TYPES = {ExceptionType.SHORTAGE, ExceptionType.OVER_RATE, ExceptionType.TRUCK_MISMATCH,
+                  ExceptionType.SUSPECTED_DUPLICATE}
+HEADER_TYPES = {ExceptionType.DUPLICATE_CHALLAN, ExceptionType.SUSPECTED_DUPLICATE, ExceptionType.TRUCK_MISMATCH,
+                ExceptionType.UNKNOWN_VENDOR}
 
 LOW_MODEL_CONFIDENCE = 0.6
 
@@ -90,6 +94,8 @@ class RuleInput:
     po_line: POLineView | None = None
     max_rate: Decimal | None = None
     duplicate_of_grn: str | None = None
+    duplicate_info: dict[str, Any] | None = None  # original GRN details for the BLOCK message
+    suspected_duplicate_of: dict[str, Any] | None = None  # same vendor+item+qty+truck in 24 h, different challan
     qty_confirmed: bool = False  # user already re-confirmed the qty digit-by-digit
     challan_confirmed: bool = False  # user already re-confirmed the challan no digit-by-digit
     shortage_auto_accept_inr: Decimal = Decimal(2000)
@@ -165,12 +171,29 @@ def _fail(t: ExceptionType, action: NextAction, en: str, hi: str, ta: str, sev: 
 
 def rule_duplicate(inp: RuleInput) -> RuleResult | None:
     if inp.duplicate_of_grn:
+        info = inp.duplicate_info or {}
+        when = f" on {info['date']}" if info.get("date") else ""
+        by = f" by {info['by']}" if info.get("by") else ""
         return _fail(ExceptionType.DUPLICATE_CHALLAN, NextAction.BLOCK,
-                     f"Challan {inp.challan_no} already posted as GRN {inp.duplicate_of_grn}.",
-                     f"Challan {inp.challan_no} pehle hi GRN {inp.duplicate_of_grn} mein post ho chuka hai.",
-                     f"Challan {inp.challan_no} munnaadiye GRN {inp.duplicate_of_grn}-la post aayiduchu.",
-                     sev="block", original_grn=inp.duplicate_of_grn)
+                     f"Challan {inp.challan_no} already posted as GRN {inp.duplicate_of_grn}{when}{by}.",
+                     f"Challan {inp.challan_no} pehle hi GRN {inp.duplicate_of_grn} mein post ho chuka hai{when}{by}.",
+                     f"Challan {inp.challan_no} munnaadiye GRN {inp.duplicate_of_grn}-la post aayiduchu{when}.",
+                     sev="block", original_grn=inp.duplicate_of_grn, **info)
     return None
+
+
+def rule_suspected_duplicate(inp: RuleInput) -> RuleResult | None:
+    """Re-billing pattern: same vendor, item, quantity and truck within 24 h under a NEW challan number."""
+    s = inp.suspected_duplicate_of
+    if not s:
+        return None
+    return _fail(ExceptionType.SUSPECTED_DUPLICATE, NextAction.POST_WITH_APPROVAL,
+                 f"Same truck {s.get('truck_no')} delivered the same {s.get('qty')} {inp.uom} on GRN {s.get('grn_no')} "
+                 f"{s.get('hours_ago')} h ago with challan {s.get('challan_no')}. Possible double billing; PM to verify.",
+                 f"Yahi truck {s.get('truck_no')} {s.get('hours_ago')} ghante pehle yahi {s.get('qty')} {inp.uom} "
+                 f"GRN {s.get('grn_no')} mein de chuka hai. P.M. check karenge.",
+                 f"Indha truck {s.get('truck_no')} {s.get('hours_ago')} mani neram munnaadi idhe {s.get('qty')} "
+                 f"GRN {s.get('grn_no')}-la kuduthadhu. P.M. check pannuvaanga.", **s)
 
 
 def rule_missing(inp: RuleInput) -> list[RuleResult]:
@@ -364,6 +387,8 @@ def evaluate(inp: RuleInput) -> Evaluation:
     dup = rule_duplicate(inp)
     if dup:
         results.append(dup)
+    if (sd := rule_suspected_duplicate(inp)) and not dup:
+        results.append(sd)
 
     results += rule_missing(inp)
     results += rule_unknown(inp)
@@ -393,6 +418,60 @@ def evaluate(inp: RuleInput) -> Evaluation:
     return Evaluation(results=results, next_action=action, clarify_fields=list(dict.fromkeys(clarify)),
                       qty_accepted=inp.qty, shortage_qty=shortage_qty, shortage_value_inr=shortage_val,
                       auto_accepted=auto)
+
+
+# --------------------------------------------------------------------------- multi-line GRN
+
+
+@dataclass
+class GRNEvaluation:
+    lines: list[Evaluation]
+    next_action: NextAction
+    exceptions: list[dict[str, Any]]  # header-level once, line-level tagged with line_no
+    clarify_fields: list[str]
+    shortage_value_inr: Decimal
+    auto_accepted: list[str]
+
+    @property
+    def approval_types(self) -> list[str]:
+        return sorted({e["type"] for e in self.exceptions if e["next_action"] == NextAction.POST_WITH_APPROVAL.name})
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"next_action": self.next_action.name, "clarify_fields": self.clarify_fields,
+                "exceptions": self.exceptions, "shortage_value_inr": _num(self.shortage_value_inr),
+                "auto_accepted": self.auto_accepted,
+                "lines": [{"line_no": i + 1, "qty_accepted": _num(ev.qty_accepted), "shortage_qty": _num(ev.shortage_qty),
+                           "next_action": ev.next_action.name} for i, ev in enumerate(self.lines)]}
+
+
+def evaluate_grn(line_inputs: list[RuleInput]) -> GRNEvaluation:
+    """Evaluate each challan line with the per-line engine, then merge: header-level findings once, line-level
+    findings tagged with their line number. next_action is the most severe across lines."""
+    evs = [evaluate(inp) for inp in line_inputs]
+    seen: set[tuple[str, str]] = set()
+    exceptions: list[dict[str, Any]] = []
+    clarify: list[str] = []
+    for i, ev in enumerate(evs, start=1):
+        for r in ev.failed:
+            d = r.as_dict()
+            key = (r.type.value, str(r.data.get("field", "")))
+            header = r.type in HEADER_TYPES or (r.type in (ExceptionType.MISSING_FIELD, ExceptionType.LOW_CONFIDENCE_FIELD)
+                                                and r.data.get("field") in ("vendor", "challan_no"))
+            if header:
+                if key in seen:
+                    continue
+                seen.add(key)
+            else:
+                d["line_no"] = i
+            exceptions.append(d)
+        for f in ev.clarify_fields:
+            tag = f if f in ("vendor", "challan_no") or len(evs) == 1 else f"line{i}.{f}"
+            if tag not in clarify:
+                clarify.append(tag)
+    action = max((ev.next_action for ev in evs), default=NextAction.CLARIFY)
+    return GRNEvaluation(lines=evs, next_action=action, exceptions=exceptions, clarify_fields=clarify,
+                         shortage_value_inr=sum((ev.shortage_value_inr for ev in evs), Decimal(0)),
+                         auto_accepted=sorted({t.value for ev in evs for t in ev.auto_accepted}))
 
 
 # --------------------------------------------------------------------------- confirmation guard (improvement A)

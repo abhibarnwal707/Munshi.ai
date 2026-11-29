@@ -17,7 +17,7 @@ export class LiveClient {
   private playNode: AudioWorkletNode | null = null
   private stream: MediaStream | null = null
   private closedByUser = false
-  private opts = { site: 'PNQ-B', ptt: false, mic: true }
+  private opts = { site: 'PNQ-B', ptt: false, mic: true, user: '' }
   // client VAD for latency (end of user speech -> first agent audio byte)
   private noiseFloor = 0.01
   private speechFrames = 0
@@ -78,7 +78,7 @@ export class LiveClient {
 
   private connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-    const q = new URLSearchParams({ site: this.opts.site, ptt: String(this.opts.ptt) })
+    const q = new URLSearchParams({ site: this.opts.site, ptt: String(this.opts.ptt), user: this.opts.user })
     const ws = new WebSocket(`${proto}://${location.host}/ws/live?${q}`)
     ws.binaryType = 'arraybuffer'
     this.ws = ws
@@ -86,7 +86,7 @@ export class LiveClient {
       if (e.data instanceof ArrayBuffer) {
         if (this.awaitingFirstAudio && this.userSpoke) {
           const ms = Math.round(performance.now() - this.lastVoiceAt)
-          if (ms > 0 && ms < 15000) { this.h.onLatency?.(ms); this.json({ type: 'turn_metric', latency_ms: ms }) }
+          if (ms > 0 && ms < 15000) this.json({ type: 'turn_metric', latency_ms: ms })
           this.awaitingFirstAudio = false; this.userSpoke = false
         }
         this.playNode?.port.postMessage(e.data, [e.data])
@@ -94,6 +94,7 @@ export class LiveClient {
       }
       const m = JSON.parse(e.data) as LiveMsg
       if (m.type === 'interrupted') this.flush()
+      if (m.type === 'latency' && typeof m.latency_ms === 'number') this.h.onLatency?.(m.latency_ms) // server-measured
       if (m.type === 'status' && m.state === 'ready') this.h.onStatus('ready')
       this.h.onMessage(m)
     }
