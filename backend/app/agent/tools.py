@@ -156,9 +156,10 @@ def build_tools(st: SessionState) -> list[FunctionTool]:
             r = await ledger.match_delivery(
                 db, site_id=st.site_id, session_id=st.session_id, created_by=st.created_by, vendor=vendor,
                 item=item or None, qty=qty, uom=uom, challan_no=challan_no,
-                transcript=" ".join(st.entry_transcript) or None, model_confidence=confidence,
+                transcript=" ".join(st.since_match) or None, model_confidence=confidence,
                 challan=st.last_challan, truck_no_photo=st.last_truck, photo_id=st.last_challan_photo,
                 qty_confirmed=qty_confirmed, challan_confirmed=challan_confirmed, policy=policy())
+        st.since_match.clear()  # cross-check each utterance against the args it produced, not the whole entry
         _substeps(st, r)
         if r.get("draft_id"):
             st.outbox.put_nowait({"type": "draft", "draft_id": r["draft_id"], "readback": r["readback"],

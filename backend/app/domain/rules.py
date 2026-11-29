@@ -17,7 +17,7 @@ from enum import IntEnum, StrEnum
 from typing import Any
 
 from app.domain.matching import MatchOutcome, normalise_plate
-from app.domain.numbers import confusable_partners, final_digits, final_quantity
+from app.domain.numbers import confusable_partners, final_digits, quantity_with_confidence
 
 
 class NextAction(IntEnum):
@@ -218,9 +218,10 @@ def rule_low_confidence(inp: RuleInput) -> list[RuleResult]:
 
     # Transcript cross-check: independent re-parse of what the user actually said.
     if inp.transcript:
-        tq = final_quantity(inp.transcript)
+        tq, confident = quantity_with_confidence(inp.transcript)
         spoken = inp.qty_spoken_raw if inp.qty_spoken_raw is not None else inp.qty
-        if tq is not None and spoken is not None and tq != spoken and not inp.qty_confirmed:
+        # only a CONFIDENT transcript parse (unit-tagged or post-correction) may overrule the model
+        if confident and tq is not None and spoken is not None and tq != spoken and not inp.qty_confirmed:
             low("qty", "transcript_disagrees", transcript_qty=_num(tq), tool_qty=_num(spoken))
         td = final_digits(inp.transcript)
         if td and inp.challan_no and td != inp.challan_no and not inp.challan_confirmed \

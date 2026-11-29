@@ -131,8 +131,14 @@ UNIT_TOKENS = {
     "cft", "brass", "unit", "units", "trip", "nos", "no", "pieces", "piece", "pcs", "eent", "eenten", "ईंट", "ईंटें",
     "workers", "worker", "mazdoor", "majdoor", "log", "aadmi", "mistri", "mason", "masons", "helper", "helpers",
     "per", "peru", "pers", "பேர்", "मजदूर", "लोग", "rupaye", "rupees", "rupee", "rs", "रुपये", "ரூபாய்",
-    "feet", "ft", "mm", "litre", "litres",
+    "feet", "ft", "mm", "litre", "litres", "सीएफटी", "ब्रास", "किलो", "सीमेंट",
+    "சிஎஃப்டி", "சிஎப்டி", "சி.எஃப்.டி", "சென்டி", "யூனிட்", "மூட்டைகள்", "bags.", "cft.", "brass.",
 }
+
+# Words that introduce a challan / document number: numbers after them are codes, not quantities.
+CHALLAN_KEYS = {"challan", "chalan", "chalaan", "chaalan", "challen", "invoice", "bill", "dc", "चालान", "चलान",
+                "சலான்", "சல்லு", "சலான", "சல்லான்", "சலன்"}
+_NUMBER_WORDS = {"number", "no", "num", "nambar", "numbar", "नंबर", "नम्बर", "நம்பர்", "எண்", "is", "hai", "है"}
 
 def _norm_roman(word: str) -> str:
     """Collapse common romanisation variance: aa->a, ee->i, oo->u, doubled consonants, trailing h."""
@@ -389,27 +395,72 @@ def _final(text: str, kind: Kind) -> list[NumberMention]:
     return kept or mentions[-1:]
 
 
-def final_quantity(text: str) -> Decimal | None:
-    """The quantity the speaker finally meant: last non-retracted quantity, preferring unit-tagged ones."""
+def _challan_sequences(toks: list[str]) -> list[tuple[str, int, int]]:
+    """Digit strings spoken after a challan keyword: arabic numbers of any length and digit words are joined
+    ("challan 889 paanch" -> "8895", "चालान चार चार सात एक" -> "4471"). Returns (digits, start, end)."""
+    out = []
+    j = 0
+    while j < len(toks):
+        if toks[j].lower() in CHALLAN_KEYS:
+            k = j + 1
+            while k < len(toks) and (toks[k].lower() in _NUMBER_WORDS or toks[k] in _PUNCT):
+                k += 1
+            start, digits = k, ""
+            while k < len(toks):
+                kind, val = _lookup(toks[k])
+                if kind == "arabic" and toks[k].isdigit():
+                    digits += toks[k]
+                elif kind == "num" and val is not None and 0 <= val <= 9:
+                    digits += str(int(val))
+                elif toks[k] in ("-",) and digits:
+                    pass
+                else:
+                    break
+                k += 1
+            if len(digits) >= 2:
+                out.append((digits, start, k))
+            j = k
+        else:
+            j += 1
+    return out
+
+
+def quantity_with_confidence(text: str) -> tuple[Decimal | None, bool]:
+    """The quantity the speaker finally meant, plus whether the parse is CONFIDENT (unit-tagged or stated right after
+    a correction). Numbers spoken after a challan keyword are never quantities."""
     toks = _tokens(text)
+    spans = [(s0, e0) for _, s0, e0 in _challan_sequences(toks)]
+    mentions = [m for m in extract_numbers(text) if m.kind == "quantity"
+                and not any(s0 <= m.start < e0 for s0, e0 in spans)]
+    if not mentions:
+        return None, False
     markers = [j for j in range(len(toks)) if _is_marker(toks, j)]
     if markers:
-        after = [m for m in extract_numbers(text) if m.kind == "quantity" and m.start > markers[-1]]
+        after = [m for m in mentions if m.start > markers[-1]]
         if after:  # "5000 eent aayi hai... nahi, 4500" -> the value after the last correction wins
             tagged_after = [m for m in after if _unit_tagged(toks, m.end)]
-            return (tagged_after or after)[0].value
-    cands = _final(text, "quantity")
-    tagged = [m for m in cands if _unit_tagged(toks, m.end)]
-    pick = (tagged or cands)
-    return pick[-1].value if pick else None
+            return (tagged_after or after)[0].value, True
+    kept = [m for m in mentions if not _retracted(toks, m.end)] or mentions[-1:]
+    tagged = [m for m in kept if _unit_tagged(toks, m.end)]
+    return (tagged or kept)[-1].value, bool(tagged)
+
+
+def final_quantity(text: str) -> Decimal | None:
+    """The quantity the speaker finally meant (see quantity_with_confidence)."""
+    return quantity_with_confidence(text)[0]
 
 
 def final_digits(text: str) -> str | None:
-    """The digit sequence (e.g. challan number) the speaker finally meant."""
-    cands = _final(text, "digits")
-    if cands:
-        return cands[-1].text
+    """The digit sequence (challan number) the speaker finally meant."""
     toks = _tokens(text)
+    seqs = _challan_sequences(toks)
+    spans = [(s0, e0) for _, s0, e0 in seqs]
+    loose = [(m.text, m.start, m.end) for m in extract_numbers(text) if m.kind == "digits"
+             and not any(s0 <= m.start < e0 for s0, e0 in spans)]
+    allseq = sorted(seqs + loose, key=lambda t: t[1])
+    if allseq:
+        kept = [sq for sq in allseq if not _retracted(toks, sq[2])] or allseq[-1:]
+        return kept[-1][0]
     longq = [m for m in extract_numbers(text) if m.kind == "quantity" and m.as_int is not None and m.as_int >= 100
              and not _unit_tagged(toks, m.end) and not _retracted(toks, m.end)]
     return str(longq[-1].as_int) if longq else None

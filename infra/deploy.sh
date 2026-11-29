@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Build with Cloud Build and deploy to Cloud Run (WebSockets: 60-min timeout, session affinity).
+# Prereqs: infra/setup.sh ran; Cloud SQL instance munshi-db + secret munshi-db-url exist (infra/db.sh).
+# Usage: bash infra/deploy.sh [min_instances]   (use 1 only on demo day)
+set -euo pipefail
+PROJECT_ID="${PROJECT_ID:-$(gcloud config get-value project 2>/dev/null)}"
+REGION="${REGION:-us-central1}"
+SERVICE=munshi
+REPO=munshi
+IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/munshi:$(git rev-parse --short HEAD)"
+SA="munshi-api@${PROJECT_ID}.iam.gserviceaccount.com"
+MIN="${1:-0}"
+
+gcloud artifacts repositories describe "${REPO}" --location="${REGION}" >/dev/null 2>&1 || \
+  gcloud artifacts repositories create "${REPO}" --repository-format=docker --location="${REGION}"
+
+gcloud builds submit --tag "${IMAGE}" --region="${REGION}" .
+
+gcloud run deploy "${SERVICE}" --image "${IMAGE}" --region "${REGION}" --service-account "${SA}" \
+  --allow-unauthenticated --timeout=3600 --session-affinity --concurrency=40 \
+  --min-instances="${MIN}" --max-instances=2 --cpu=1 --memory=1Gi --no-cpu-throttling \
+  --add-cloudsql-instances "${PROJECT_ID}:${REGION}:munshi-db" \
+  --set-secrets "DATABASE_URL=munshi-db-url:latest" \
+  --set-env-vars "GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${REGION},GOOGLE_GENAI_USE_VERTEXAI=true,PHOTO_STORE=gcs,PUBSUB_ENABLED=true,FIRESTORE_ENABLED=true"
+
+gcloud run services describe "${SERVICE}" --region "${REGION}" --format='value(status.url)'

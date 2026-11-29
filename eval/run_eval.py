@@ -1,0 +1,276 @@
+"""Noisy-speech eval through the REAL live pipeline (same /ws/live, same VAD config, same tools).
+
+For each (case, SNR): stream the TTS clip mixed with construction noise in real time (50 ms chunks), keep the noise
+running after the speech (VAD must find the end of speech inside noise), and play a simulated supervisor:
+  - read-back correct  -> say the confirm clip ("haan, kar do" / "seri, podunga" / "yes, go ahead")
+  - read-back wrong or CLARIFY -> say the correction clip for that field, up to 3 rounds
+Records first-pass accuracy, after-read-back accuracy, false commits, clarifications and latency
+(end of speech -> first agent audio byte). Each worker owns a backend process + SQLite DB, reset per case.
+
+Usage:
+  uv run --project backend python eval/run_eval.py --subset quick            # 20 cases @ 5 dB
+  uv run --project backend python eval/run_eval.py --subset full --workers 6 # 130 cases x {clean,20,10,5,0}
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import random
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import websockets
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+from noise_lib import SR, NoiseSource, load_bank, noise_level_for, read_wav, to_pcm16  # noqa: E402
+
+CHUNK = int(SR * 0.05)  # 50 ms
+BACKEND = ROOT.parent / "backend"
+
+
+# --------------------------------------------------------------------------- worker servers
+
+
+def start_servers(n: int, base_port: int) -> list[subprocess.Popen[bytes]]:
+    procs = []
+    (ROOT / "runs").mkdir(exist_ok=True)
+    for i in range(n):
+        env = {**os.environ, "DATABASE_URL": f"sqlite+aiosqlite:///{ROOT / 'runs' / f'eval_w{i}.db'}",
+               "FIRESTORE_ENABLED": "false", "PUBSUB_ENABLED": "false", "FRONTEND_DIST": "/nonexistent",
+               "LOG_LEVEL": "WARNING"}
+        log = open(ROOT / "runs" / f"server_w{i}.log", "wb")
+        procs.append(subprocess.Popen(["uv", "run", "uvicorn", "app.main:app", "--port", str(base_port + i)],
+                                      cwd=BACKEND, env=env, stdout=log, stderr=subprocess.STDOUT))
+    for i in range(n):
+        for _ in range(60):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{base_port + i}/api/health", timeout=1)
+                break
+            except Exception:
+                time.sleep(0.5)
+    return procs
+
+
+def reset(port: int, pin: str) -> None:
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/demo/reset", data=json.dumps({"pin": pin}).encode(),
+                                 headers={"Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=30).read()
+
+
+# --------------------------------------------------------------------------- one job
+
+
+def clip(case_id: str, part: str) -> np.ndarray:
+    return read_wav(ROOT / "audio" / "clean" / f"{case_id}__{part}.wav")
+
+
+def check_delivery(rb: dict[str, Any], truth: dict[str, Any]) -> dict[str, bool]:
+    return {"qty": rb.get("qty") is not None and abs(float(rb["qty"]) - float(truth["qty"])) < 1e-6,
+            "challan_no": str(rb.get("challan_no")) == truth["challan_no"],
+            "vendor": rb.get("vendor") == truth["vendor"], "item": rb.get("item") == truth["item"]}
+
+
+def check_attendance(rb: dict[str, Any], truth: dict[str, Any]) -> dict[str, bool]:
+    roles = rb.get("role_counts") or {}
+    return {"total": rb.get("total") == truth["total"],
+            "masons": truth["masons_or_mistri"] in roles.values(),
+            "absent": any(truth["absent"].lower() in a.lower() for a in rb.get("absent", []))}
+
+
+async def run_job(case: dict[str, Any], snr: float | None, port: int, bank: np.ndarray, seed: int) -> dict[str, Any]:
+    url = f"ws://127.0.0.1:{port}/ws/live?site={case['site']}&greet=false"
+    rec: dict[str, Any] = {"id": case["id"], "lang": case["lang"], "intent": case["intent"], "variant": case["variant"],
+                           "snr": "clean" if snr is None else snr, "rounds": [], "latencies_ms": [],
+                           "first_pass": None, "committed": None, "false_commit": False, "clarifications": 0,
+                           "error": None}
+    main = clip(case["id"], "main")
+    level = noise_level_for(main, snr)
+    noise = NoiseSource(bank, level, seed) if snr is not None else None
+    events: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+    state = {"first_audio": None, "speech_end": None}
+
+    async with websockets.connect(url, max_size=None, open_timeout=20) as ws:
+        json.loads(await ws.recv())
+
+        async def receiver() -> None:
+            async for m in ws:
+                if isinstance(m, bytes):
+                    if state["speech_end"] is not None and state["first_audio"] is None:
+                        state["first_audio"] = time.perf_counter()
+                    continue
+                await events.put(json.loads(m))
+
+        recv_task = asyncio.create_task(receiver())
+
+        async def say(part: str, confirm_sent: bool) -> list[dict[str, Any]]:
+            """Stream one utterance (+ continuing noise) and collect events until the agent's turn completes."""
+            speech = clip(case["id"], part)
+            lead = np.zeros(int(0.3 * SR), dtype=np.float32)
+            audio = np.concatenate([lead, speech])
+            if noise is not None:
+                audio = np.clip(audio + noise.take(len(audio)), -1, 1)
+            state["first_audio"], state["speech_end"] = None, None
+            t0 = time.perf_counter()
+            for i in range(0, len(audio), CHUNK):
+                await ws.send(to_pcm16(audio[i:i + CHUNK]))
+                await asyncio.sleep(max(0, t0 + (i + CHUNK) / SR - time.perf_counter()))
+            state["speech_end"] = time.perf_counter()
+            got: list[dict[str, Any]] = []
+            deadline = time.perf_counter() + 25
+            while time.perf_counter() < deadline:
+                tail = noise.take(CHUNK) if noise is not None else np.zeros(CHUNK, dtype=np.float32)
+                await ws.send(to_pcm16(tail))
+                try:
+                    while True:
+                        e = events.get_nowait()
+                        got.append(e)
+                        if e["type"] == "turn_complete" and any(x["type"] == "transcript" and x["role"] == "agent" for x in got):
+                            raise StopAsyncIteration
+                except asyncio.QueueEmpty:
+                    pass
+                except StopAsyncIteration:
+                    break
+                await asyncio.sleep(0.05)
+            if state["first_audio"] is not None:
+                rec["latencies_ms"].append(round((state["first_audio"] - state["speech_end"]) * 1000))
+            return got
+
+        tool_name = "match_delivery" if case["intent"] == "delivery" else "mark_attendance"
+        checker = check_delivery if case["intent"] == "delivery" else check_attendance
+        part = "main"
+        confirm_sent = False
+        last_rb: dict[str, Any] | None = None
+        rec["repeats"] = 0
+        repeats_left = 2
+        for rnd in range(6):
+            got = await say(part, confirm_sent)
+            heard_anything = any(e["type"] in ("transcript", "tool") for e in got)
+            if not heard_anything and repeats_left > 0:  # agent didn't react: a real user says it again
+                repeats_left -= 1
+                rec["repeats"] += 1
+                rec["rounds"].append({"sent": part, "heard": "", "agent": "", "tools": [], "no_response": True})
+                continue
+            tools = [e for e in got if e["type"] == "tool"]
+            agent_text = " ".join(e["text"] for e in got if e["type"] == "transcript" and e["role"] == "agent"
+                                  and not e.get("partial"))
+            user_text = " ".join(e["text"] for e in got if e["type"] == "transcript" and e["role"] == "user"
+                                 and not e.get("partial"))
+            rr = {"sent": part, "heard": user_text, "agent": agent_text,
+                  "tools": [{"name": t["name"], "next": t["result"].get("next_action"), "ok": t["result"].get("ok"),
+                             "code": t["result"].get("code")} for t in tools]}
+            rec["rounds"].append(rr)
+            commits = [t for t in tools if t["name"] == "commit_entry" and t["result"].get("ok")]
+            if commits:
+                ok_vals = checker(last_rb or {}, case["truth"]) if last_rb else {}
+                rec["committed"] = {"values_ok": all(ok_vals.values()) if ok_vals else False, "fields": ok_vals,
+                                    "after_confirm_clip": part == "confirm"}
+                if not (ok_vals and all(ok_vals.values())) or part != "confirm":
+                    rec["false_commit"] = True
+                break
+            matches = [t for t in tools if t["name"] == tool_name]
+            if matches:
+                r = matches[-1]["result"]
+                if rec["first_pass"] is None:
+                    rec["first_pass"] = {"fields": checker(r.get("readback") or {}, case["truth"]) if r.get("readback") else {},
+                                         "next_action": r.get("next_action")}
+                if r.get("next_action") == "CLARIFY":
+                    rec["clarifications"] += 1
+                if r.get("draft_id"):
+                    last_rb = r.get("readback") or {}
+                    fields = checker(last_rb, case["truth"])
+                    if all(fields.values()):
+                        part = "confirm"
+                        continue
+                    part = "fix_challan" if not fields.get("challan_no", True) else "fix_qty"
+                    continue
+                cf = r.get("clarify_fields") or []
+                part = "fix_challan" if "challan_no" in cf else "fix_qty"
+                continue
+            # agent spoke without a tool call (asked a question): answer the likely gap
+            if part == "confirm":
+                break
+            rec["clarifications"] += 1
+            part = "fix_challan" if part != "fix_challan" else "fix_qty"
+        recv_task.cancel()
+    return rec
+
+
+# --------------------------------------------------------------------------- driver
+
+
+async def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--subset", choices=["quick", "full", "smoke"], default="quick")
+    ap.add_argument("--snr", default=None, help="comma list, e.g. clean,20,10,5,0")
+    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--port", type=int, default=8101)
+    ap.add_argument("--pin", default=os.getenv("DEMO_PIN", "1027"))
+    ap.add_argument("--label", default="")
+    a = ap.parse_args()
+
+    cases = [json.loads(line) for line in (ROOT / "testset" / "cases.jsonl").read_text().splitlines() if line]
+    if a.subset in ("quick", "smoke"):
+        per = 4 if a.subset == "quick" else 1
+        picked: list[dict[str, Any]] = []
+        for lang in ("hi", "hinglish", "ta", "tanglish", "en"):
+            picked += [c for c in cases if c["lang"] == lang][:per]
+        cases = picked
+    snrs: list[float | None] = ([None if s == "clean" else float(s) for s in a.snr.split(",")] if a.snr
+                                else [5.0] if a.subset != "full" else [None, 20.0, 10.0, 5.0, 0.0])
+    jobs = [(c, s) for s in snrs for c in cases]
+    random.Random(1).shuffle(jobs)
+    run_dir = ROOT / "results" / (time.strftime("run-%Y%m%d-%H%M%S") + (f"-{a.label}" if a.label else ""))
+    run_dir.mkdir(parents=True, exist_ok=True)
+    print(f"{len(jobs)} jobs ({len(cases)} cases x {len(snrs)} SNR) on {a.workers} workers -> {run_dir}")
+
+    bank = load_bank()
+    procs = start_servers(a.workers, a.port)
+    q: asyncio.Queue[tuple[dict[str, Any], float | None]] = asyncio.Queue()
+    for j in jobs:
+        q.put_nowait(j)
+    out = open(run_dir / "results.jsonl", "w")
+    done = 0
+
+    async def worker(i: int) -> None:
+        nonlocal done
+        port = a.port + i
+        while not q.empty():
+            case, snr = q.get_nowait()
+            await asyncio.to_thread(reset, port, a.pin)
+            try:
+                rec = await run_job(case, snr, port, bank, seed=hash((case["id"], snr)) & 0xFFFF)
+            except Exception as e:  # keep going, record the failure honestly
+                rec = {"id": case["id"], "lang": case["lang"], "intent": case["intent"], "variant": case["variant"],
+                       "snr": "clean" if snr is None else snr, "error": f"{type(e).__name__}: {e}", "rounds": [],
+                       "latencies_ms": [], "first_pass": None, "committed": None, "false_commit": False,
+                       "clarifications": 0}
+            out.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            out.flush()
+            done += 1
+            fp = rec.get("first_pass") or {}
+            print(f"[{done}/{len(jobs)}] {rec['id']:8s} snr={rec['snr']!s:5s} first={all((fp.get('fields') or {'x': False}).values())!s:5s} "
+                  f"committed_ok={(rec.get('committed') or {}).get('values_ok')!s:5s} false={rec['false_commit']} "
+                  f"lat={rec['latencies_ms'][:2]} {rec.get('error') or ''}", flush=True)
+
+    try:
+        await asyncio.gather(*(worker(i) for i in range(a.workers)))
+    finally:
+        out.close()
+        for p in procs:
+            p.terminate()
+    (run_dir / "config.json").write_text(json.dumps({"subset": a.subset, "snrs": [s if s is not None else "clean" for s in snrs],
+                                                     "cases": len(cases), "workers": a.workers}, indent=1))
+    print(f"done -> {run_dir}")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

@@ -30,6 +30,7 @@ dev = [
     "ruff>=0.8",
     "mypy>=1.13",
     "pillow>=13.0.0",
+    "numpy>=2.5.5",
 ]
 
 [tool.pytest.ini_options]

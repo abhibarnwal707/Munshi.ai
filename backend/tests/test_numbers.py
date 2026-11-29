@@ -99,3 +99,19 @@ def test_digits_spaced() -> None:
                                             (380, set()), (25, {55, 50})])
 def test_confusable(v: int, partners: set[int]) -> None:
     assert confusable_partners(v) == partners
+
+
+@pytest.mark.parametrize(("text", "qty", "confident", "digits"), [
+    ("முருகன் லாரி வந்துருச்சு 400 சிஎஃப்டி ஜல்லி சலான் நம்பர் 9060", 400, True, "9060"),
+    ("Ambuja Cement aaya hai 385 bags cement challan number 889.", 385, True, "889"),
+    ("Nahi. Challan 889 paanch hai.", None, False, "8895"),
+    ("का ट्रक आया है 390 बैग सीमेंट चालान नंबर 6234।", 390, True, "6234"),
+    ("challan 4 4 7 1, 380", 380, False, "4471"),
+    ("challan 4471 nahi, challan 4417", None, False, "4417"),
+])
+def test_challan_aware(text: str, qty: int | None, confident: bool, digits: str) -> None:
+    from app.domain.numbers import quantity_with_confidence
+    q, conf = quantity_with_confidence(text)
+    assert (q == Decimal(qty) if qty is not None else q is None), (text, q)
+    assert conf is confident, text
+    assert final_digits(text) == digits, text

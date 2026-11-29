@@ -25,6 +25,7 @@ class SessionState:
     user_buffer: list[str] = field(default_factory=list)  # user speech since the agent last spoke
     last_user_turn: str = ""
     entry_transcript: list[str] = field(default_factory=list)  # user speech since the last commit/cancel
+    since_match: list[str] = field(default_factory=list)  # user speech since the last match_delivery call
     user_heard: asyncio.Event = field(default_factory=asyncio.Event)
     # entry context
     photos: list[str] = field(default_factory=list)
@@ -45,6 +46,7 @@ class SessionState:
             return
         self.user_buffer.append(text)
         self.entry_transcript.append(text)
+        self.since_match.append(text)
         if len(self.entry_transcript) > 60:
             self.entry_transcript = self.entry_transcript[-60:]
         self.user_heard.set()
@@ -62,6 +64,7 @@ class SessionState:
 
     def reset_entry(self) -> None:
         self.entry_transcript.clear()
+        self.since_match.clear()
         self.last_challan = None
         self.last_challan_photo = None
         self.last_truck = None
