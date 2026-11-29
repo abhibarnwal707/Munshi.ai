@@ -317,3 +317,13 @@ async def test_challan_item_mismatch_ppc_vs_opc(db: AsyncSession) -> None:
     challan = {"challan_no": "4417", "lines": [{"item": "PPC Cement", "qty": 400, "uom": "bag", "rate": 385}]}
     r = await beat1(db, challan=challan, transcript=None)
     assert r["next_action"] == "CLARIFY" and any(e["type"] == "ITEM_MISMATCH" for e in r["exceptions"])
+
+
+async def test_yes_with_conflicting_challan_is_refused(db: AsyncSession) -> None:
+    r = await beat1(db, challan_no="268", transcript=None)
+    c = await ledger.commit_entry(db, draft_id=r["draft_id"], session_id=SID, confirmation_text="theek hai",
+                                  user_transcript="theek hai, challan 2 6 8 1")
+    assert c["ok"] is False and c["code"] == "conflicting_challan"
+    c = await ledger.commit_entry(db, draft_id=r["draft_id"], session_id=SID, confirmation_text="haan",
+                                  user_transcript="haan 380 bag hai")
+    assert c["ok"] is True

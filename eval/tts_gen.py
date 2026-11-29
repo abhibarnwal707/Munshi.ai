@@ -28,14 +28,28 @@ LANG_CODE = {"hi": "hi-IN", "hinglish": "hi-IN", "ta": "ta-IN", "tanglish": "ta-
 
 
 def synth(client: tts.TextToSpeechClient, text: str, voice: str, rate: float, path: Path) -> str:
-    if path.exists():
+    stamp = path.with_suffix(".txt")
+    if path.exists() and stamp.exists() and stamp.read_text() == text:
         return "cached"
     cfg = tts.AudioConfig(audio_encoding=tts.AudioEncoding.LINEAR16, sample_rate_hertz=16000)
     if "Chirp3" not in voice:
         cfg.speaking_rate = rate  # Chirp3-HD ignores/limits speaking_rate on some versions
-    r = client.synthesize_speech(input=tts.SynthesisInput(text=text),
-                                 voice=tts.VoiceSelectionParams(language_code=voice[:5], name=voice), audio_config=cfg)
+    import time
+
+    from google.api_core.exceptions import ResourceExhausted
+
+    for attempt in range(8):  # TTS quota is per-minute: back off and retry on 429
+        try:
+            r = client.synthesize_speech(input=tts.SynthesisInput(text=text),
+                                         voice=tts.VoiceSelectionParams(language_code=voice[:5], name=voice),
+                                         audio_config=cfg)
+            break
+        except ResourceExhausted:
+            time.sleep(2 ** min(attempt, 5))
+    else:
+        return "failed"
     path.write_bytes(r.audio_content)  # WAV with header
+    stamp.write_text(text)  # cache key: regenerate when the case text changes
     return "ok"
 
 
@@ -59,10 +73,11 @@ def main() -> None:
         parts = {"main": c["text"], **c["followups"]}
         for part, text in parts.items():
             jobs.append((text, voice, rate, OUT / f"{c['id']}__{part}.wav"))
-    with cf.ThreadPoolExecutor(8) as ex:
+    with cf.ThreadPoolExecutor(3) as ex:
         res = list(ex.map(lambda j: synth(client, *j), jobs))
     (ROOT / "audio" / "voices.json").write_text(json.dumps(meta, indent=1))
-    print(f"{len(jobs)} clips: {res.count('ok')} synthesized, {res.count('cached')} cached -> {OUT}")
+    print(f"{len(jobs)} clips: {res.count('ok')} synthesized, {res.count('cached')} cached, "
+          f"{res.count('failed')} failed -> {OUT}")
 
 
 if __name__ == "__main__":

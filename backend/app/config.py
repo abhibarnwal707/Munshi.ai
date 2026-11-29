@@ -20,9 +20,9 @@ class Settings(BaseSettings):
     vision_location: str = "global"
     live_voice_name: str = "Kore"
 
-    vad_start_sensitivity: str = "START_SENSITIVITY_LOW"
+    vad_start_sensitivity: str = "START_SENSITIVITY_HIGH"  # eval: LOW clipped onsets in noise
     vad_end_sensitivity: str = "END_SENSITIVITY_LOW"
-    vad_prefix_padding_ms: int = 300  # keep the first word when speech starts in noise
+    vad_prefix_padding_ms: int = 400  # keep the first word when speech starts in noise
     vad_silence_duration_ms: int = 1000  # wait 1 s of silence so sentences finish
 
     database_url: str = "postgresql+asyncpg://munshi:munshi@localhost:5432/munshi"

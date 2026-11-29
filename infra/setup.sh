@@ -34,6 +34,11 @@ for role in roles/aiplatform.user roles/cloudsql.client roles/datastore.user rol
   done
 done
 
+echo "==> Cloud Build runs as the default compute SA on new projects: let it build"
+PN="$(gcloud projects describe "${PROJECT_ID}" --format='value(projectNumber)')"
+gcloud projects add-iam-policy-binding "${PROJECT_ID}" --member="serviceAccount:${PN}-compute@developer.gserviceaccount.com" \
+  --role=roles/cloudbuild.builds.builder --condition=None --quiet >/dev/null
+
 echo "==> Bucket gs://${BUCKET}"
 gcloud storage buckets describe "gs://${BUCKET}" >/dev/null 2>&1 || \
   gcloud storage buckets create "gs://${BUCKET}" --location="${REGION}" --uniform-bucket-level-access

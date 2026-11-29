@@ -175,6 +175,8 @@ async def live(ws: WebSocket, site: str = "PNQ-B", lang: str | None = None, ptt:
                 await send_json({"type": "turn_complete"})
             if ev.usage_metadata:
                 um = ev.usage_metadata
+                await send_json({"type": "usage", "prompt_tokens": um.prompt_token_count,
+                                 "response_tokens": um.candidates_token_count, "total_tokens": um.total_token_count})
                 st.usage["input_tokens"] = max(st.usage["input_tokens"], um.prompt_token_count or 0)
                 st.usage["output_tokens"] += 0  # cumulative values arrive in prompt/total counts
                 bus.publish("usage", session_id=sid, site=st.site_code,

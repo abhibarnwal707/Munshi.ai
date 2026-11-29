@@ -39,7 +39,7 @@ from app.domain.models import (
     Vendor,
     Worker,
 )
-from app.domain.numbers import digits_readback, digits_spaced
+from app.domain.numbers import digits_readback, digits_spaced, final_digits, final_quantity
 from app.domain.rules import (
     ChallanView,
     ExceptionType,
@@ -314,6 +314,23 @@ def _check_confirmation(confirmation_text: str | None, user_transcript: str | No
                                  "Neenga theliva aamaa sollala. Save aagala.")
 
 
+def _check_no_conflicting_numbers(user_transcript: str | None, d: Delivery, tapped: bool) -> None:
+    """A 'yes' that carries a DIFFERENT number is a correction, not a confirmation ("haan... challan 2681")."""
+    if tapped or not user_transcript:
+        return
+    digits = final_digits(user_transcript)
+    if digits and len(digits) >= 3 and digits != d.challan_no:
+        raise CommitRejected("conflicting_challan", f"You said challan {digits}, the entry has {d.challan_no}. Not saved.",
+                             f"Aapne challan {digits} bola, entry mein {d.challan_no} hai. Save nahi kiya.",
+                             f"Neenga challan {digits} sonneenga, entry-la {d.challan_no}. Save pannala.")
+    q = final_quantity(user_transcript)
+    if q is not None and q >= 2 and q not in (Decimal(d.qty_accepted), Decimal(d.qty_spoken)) \
+            and not (d.readback or {}).get("qty_as_spoken", "").startswith(f"{q.normalize():f} "):
+        raise CommitRejected("conflicting_qty", f"You said {q}, the entry has {d.qty_accepted}. Not saved.",
+                             f"Aapne {q} bola, entry mein {d.qty_accepted} hai. Save nahi kiya.",
+                             f"Neenga {q} sonneenga, entry-la {d.qty_accepted}. Save pannala.")
+
+
 def _parse_draft_id(draft_id: str) -> tuple[str, int]:
     try:
         kind, num = draft_id.strip().upper().split("-", 1)
@@ -356,6 +373,7 @@ async def _commit_delivery(db: AsyncSession, did: int, session_id: str, confirma
         raise CommitRejected("not_postable", "This entry cannot be posted.", "Ye entry post nahi ho sakti.",
                              "Indha entry post panna mudiyaadhu.")
     _check_confirmation(confirmation_text, user_transcript, tapped, policy)
+    _check_no_conflicting_numbers(user_transcript, d, tapped)
 
     grn = (await db.execute(select(func.max(Delivery.grn_no)))).scalar_one()
     d.grn_no = max(int(grn or 0) + 1, FIRST_GRN_NO)

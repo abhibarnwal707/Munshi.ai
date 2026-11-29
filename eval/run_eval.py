@@ -44,10 +44,10 @@ def start_servers(n: int, base_port: int) -> list[subprocess.Popen[bytes]]:
     procs = []
     (ROOT / "runs").mkdir(exist_ok=True)
     for i in range(n):
-        env = {**os.environ, "DATABASE_URL": f"sqlite+aiosqlite:///{ROOT / 'runs' / f'eval_w{i}.db'}",
+        env = {**os.environ, "DATABASE_URL": f"sqlite+aiosqlite:///{ROOT / 'runs' / f'eval_{base_port + i}.db'}",
                "FIRESTORE_ENABLED": "false", "PUBSUB_ENABLED": "false", "FRONTEND_DIST": "/nonexistent",
                "LOG_LEVEL": "WARNING"}
-        log = open(ROOT / "runs" / f"server_w{i}.log", "wb")
+        log = open(ROOT / "runs" / f"server_{base_port + i}.log", "wb")
         procs.append(subprocess.Popen(["uv", "run", "uvicorn", "app.main:app", "--port", str(base_port + i)],
                                       cwd=BACKEND, env=env, stdout=log, stderr=subprocess.STDOUT))
     for i in range(n):
@@ -107,7 +107,12 @@ async def run_job(case: dict[str, Any], snr: float | None, port: int, bank: np.n
                     if state["speech_end"] is not None and state["first_audio"] is None:
                         state["first_audio"] = time.perf_counter()
                     continue
-                await events.put(json.loads(m))
+                ev = json.loads(m)
+                if ev["type"] == "usage":
+                    rec["usage"] = {k: max(rec.get("usage", {}).get(k) or 0, ev.get(k) or 0)
+                                    for k in ("prompt_tokens", "response_tokens", "total_tokens")}
+                    continue
+                await events.put(ev)
 
         recv_task = asyncio.create_task(receiver())
 

@@ -65,7 +65,7 @@ def _ta(value: int, *forms: str) -> None:
 
 
 _ta(0, "poojyam", "pujyam", "சைபர்", "பூஜ்யம்", "பூஜ்ஜியம்")
-_ta(1, "onnu", "ondru", "onru", "ஒன்று", "ஒண்ணு", "ஒன்னு")
+_ta(1, "onnu", "ondru", "onru", "oru", "ஒன்று", "ஒண்ணு", "ஒன்னு", "ஒரு")
 _ta(2, "rendu", "irandu", "randu", "இரண்டு", "ரெண்டு")
 _ta(3, "moonu", "munu", "moondru", "moonru", "மூன்று", "மூணு")
 _ta(4, "naalu", "nalu", "naangu", "nangu", "நான்கு", "நாலு")
@@ -131,7 +131,7 @@ UNIT_TOKENS = {
     "cft", "brass", "unit", "units", "trip", "nos", "no", "pieces", "piece", "pcs", "eent", "eenten", "ईंट", "ईंटें",
     "workers", "worker", "mazdoor", "majdoor", "log", "aadmi", "mistri", "mason", "masons", "helper", "helpers",
     "per", "peru", "pers", "பேர்", "मजदूर", "लोग", "rupaye", "rupees", "rupee", "rs", "रुपये", "ரூபாய்",
-    "feet", "ft", "mm", "litre", "litres", "सीएफटी", "ब्रास", "किलो", "सीमेंट",
+    "feet", "ft", "litre", "litres", "सीएफटी", "ब्रास", "किलो", "सीमेंट",
     "சிஎஃப்டி", "சிஎப்டி", "சி.எஃப்.டி", "சென்டி", "யூனிட்", "மூட்டைகள்", "bags.", "cft.", "brass.",
 }
 
@@ -430,8 +430,10 @@ def quantity_with_confidence(text: str) -> tuple[Decimal | None, bool]:
     a correction). Numbers spoken after a challan keyword are never quantities."""
     toks = _tokens(text)
     spans = [(s0, e0) for _, s0, e0 in _challan_sequences(toks)]
+    size_words = {"mm", "एमएम", "मिमी", "மிமீ", "மில்லிமீட்டர்", "millimeter", "inch", "inches"}
     mentions = [m for m in extract_numbers(text) if m.kind == "quantity"
-                and not any(s0 <= m.start < e0 for s0, e0 in spans)]
+                and not any(s0 <= m.start < e0 for s0, e0 in spans)
+                and not (m.end < len(toks) and toks[m.end].lower() in size_words)]  # "12 mm" is a bar size
     if not mentions:
         return None, False
     markers = [j for j in range(len(toks)) if _is_marker(toks, j)]

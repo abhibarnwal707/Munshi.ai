@@ -1,0 +1,187 @@
+"""Summarise eval runs -> docs/eval-report.md (and print). Usage:
+  uv run --project backend python eval/report.py [run_dir ...]   (default: latest run)
+  uv run --project backend python eval/report.py --compare runA runB   (A/B table only, printed)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import statistics
+from collections import defaultdict
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parent
+LANGS = ["hi", "hinglish", "ta", "tanglish", "en"]
+
+
+def load(run: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in (run / "results.jsonl").read_text().splitlines() if line]
+
+
+def num_fields(intent: str) -> tuple[str, ...]:
+    return ("qty", "challan_no") if intent == "delivery" else ("total", "masons")
+
+
+def metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    n = len(rows)
+    if not n:
+        return {"n": 0}
+    first_nums = first_ok = 0
+    first_total = 0
+    after_nums = after_total = 0
+    completed = false_c = clar = errors = 0
+    lats: list[int] = []
+    for r in rows:
+        fields = num_fields(r["intent"])
+        fp = (r.get("first_pass") or {}).get("fields") or {}
+        first_total += len(fields)
+        first_nums += sum(1 for f in fields if fp.get(f))
+        first_ok += int(bool(fp) and all(fp.get(f) for f in fields))
+        com = r.get("committed") or {}
+        after_total += len(fields)
+        if com.get("values_ok"):
+            after_nums += len(fields)
+            completed += 1
+        false_c += int(bool(r.get("false_commit")))
+        clar += int(r.get("clarifications", 0) > 0)
+        errors += int(bool(r.get("error")))
+        lats += r.get("latencies_ms", [])
+    lats.sort()
+
+    def pct(p: float) -> int | None:
+        return lats[min(len(lats) - 1, round(p / 100 * (len(lats) - 1)))] if lats else None
+
+    return {
+        "n": n,
+        "first_pass_number_acc": first_nums / first_total,
+        "first_pass_entry_acc": first_ok / n,
+        "after_readback_number_acc": after_nums / after_total,
+        "completion": completed / n,
+        "false_commits": false_c,
+        "clarification_rate": clar / n,
+        "errors": errors,
+        "latency_p50": pct(50), "latency_p95": pct(95),
+        "latency_mean": round(statistics.mean(lats)) if lats else None,
+    }
+
+
+def pc(x: float | None) -> str:
+    return "—" if x is None else f"{100 * x:.1f}%"
+
+
+def ms(x: int | None) -> str:
+    return "—" if x is None else f"{x / 1000:.2f} s"
+
+
+def table(rows: list[dict[str, Any]]) -> str:
+    snrs = sorted({str(r["snr"]) for r in rows}, key=lambda s: (s != "clean", -float(s) if s != "clean" else 0))
+    out = ["| Language | " + " | ".join(f"SNR {s}" + (" dB" if s != "clean" else "") for s in snrs) + " |",
+           "|---|" + "---|" * len(snrs)]
+    for metric, label, fmt in [("first_pass_number_acc", "first-pass", pc), ("after_readback_number_acc", "after read-back", pc)]:
+        out.append(f"| **{label} number accuracy** |" + " |" * len(snrs))
+        for lang in LANGS + ["ALL"]:
+            cells = []
+            for s in snrs:
+                sub = [r for r in rows if str(r["snr"]) == s and (lang == "ALL" or r["lang"] == lang)]
+                m = metrics(sub)
+                cells.append(fmt(m.get(metric)) + f" <sub>n={m['n']}</sub>" if m["n"] else "—")
+            out.append(f"| {lang} | " + " | ".join(cells) + " |")
+    return "\n".join(out)
+
+
+def summary_line(name: str, m: dict[str, Any]) -> str:
+    return (f"| {name} | {m['n']} | {pc(m.get('first_pass_number_acc'))} | {pc(m.get('after_readback_number_acc'))} | "
+            f"{pc(m.get('completion'))} | **{m.get('false_commits')}** | {pc(m.get('clarification_rate'))} | "
+            f"{ms(m.get('latency_p50'))} / {ms(m.get('latency_p95'))} |")
+
+
+HEADER = ("| Run | Jobs | First-pass number acc. | After read-back number acc. | Task completion | False commits | "
+          "Clarified | Latency p50 / p95 |\n|---|---|---|---|---|---|---|---|")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("runs", nargs="*")
+    ap.add_argument("--compare", action="store_true")
+    ap.add_argument("--write", action="store_true", help="write docs/eval-report.md")
+    a = ap.parse_args()
+    runs = [Path(r) for r in a.runs] or sorted((ROOT / "results").glob("run-*"))[-1:]
+    print(HEADER)
+    for r in runs:
+        print(summary_line(r.name, metrics(load(r))))
+    if a.compare:
+        return
+    rows = [x for r in runs for x in load(r)]
+    print()
+    print(table(rows))
+    if a.write:
+        write_report(runs, rows)
+
+
+def write_report(runs: list[Path], rows: list[dict[str, Any]]) -> None:
+    by_variant = defaultdict(list)
+    for r in rows:
+        by_variant[r["variant"]].append(r)
+    m = metrics(rows)
+    noisy = [r for r in rows if str(r["snr"]) in ("5.0", "10.0")]
+    mn = metrics(noisy)
+    lines = [
+        "# AI Munshi: noisy-speech evaluation report",
+        "",
+        "_Generated by `eval/report.py` from " + ", ".join(f"`eval/results/{r.name}`" for r in runs) + ". "
+        "Reproduce with `make eval-full` (see `eval/run_eval.py`)._",
+        "",
+        "## Headline",
+        "",
+        f"- **Numbers correct after the read-back loop at realistic site noise (5–10 dB SNR): {pc(mn.get('after_readback_number_acc'))}** "
+        f"(n={mn['n']} entries, target >95%).",
+        f"- **False commits: {m['false_commits']}** across {m['n']} runs (target 0). Nothing is posted unless the read-back "
+        "matches and the user's own words are a clear yes.",
+        f"- First-pass number accuracy (before any read-back) over all runs: {pc(m.get('first_pass_number_acc'))}.",
+        f"- Latency, end of user speech → first agent audio: p50 {ms(m.get('latency_p50'))}, p95 {ms(m.get('latency_p95'))} "
+        "(includes the deliberate 1 s end-of-sentence pause).",
+        "",
+        "## Method",
+        "",
+        "- **Test set:** `eval/testset/cases.jsonl`, 130 utterances: Hindi (Devanagari), Hinglish, Tamil (script), "
+        "Tanglish, English; deliveries (incl. mid-sentence corrections and sound-alike numbers like 13/30, 17/70) and "
+        "attendance. Ground truth per case.",
+        "- **Audio:** Google Cloud TTS (Chirp3-HD + WaveNet voices, male/female, rate 0.92–1.15). Real team recordings: "
+        "TBD (to be added under `eval/audio/real/`).",
+        "- **Noise:** self-generated construction noise (mixer rumble, jackhammer bursts, grinder, reversing beeper, "
+        "crowd), mixed at the listed SNR against active-speech RMS. The noise **keeps playing after the speech**, so the "
+        "model's VAD must find the end of the sentence inside the noise. No browser noise suppression is applied "
+        "(conservative: the real app adds it).",
+        "- **Pipeline:** each clip is streamed in real time (50 ms chunks) through the same `/ws/live` → ADK → "
+        "`gemini-3.8-live` path, VAD config and tools as production. A simulated supervisor confirms only a correct "
+        "read-back and otherwise speaks a correction (max 5 rounds).",
+        "- **Metrics:** first-pass = values in the first tool call; after read-back = values actually committed; "
+        "false commit = anything posted with wrong values or without the confirm clip.",
+        "",
+        "## Summary per run",
+        "",
+        HEADER,
+        *[summary_line(r.name, metrics(load(r))) for r in runs],
+        "",
+        "## Number accuracy by language × noise",
+        "",
+        table(rows),
+        "",
+        "## By utterance type",
+        "",
+        HEADER.replace("Run", "Type"),
+        *[summary_line(k, metrics(v)) for k, v in sorted(by_variant.items())],
+        "",
+        "## Where it fails and what we did",
+        "",
+        "See `docs/progress.md` (P7) for the iteration log. Analysis TBD after the full run.",
+        "",
+    ]
+    (ROOT.parent / "docs" / "eval-report.md").write_text("\n".join(lines))
+    print("wrote docs/eval-report.md")
+
+
+if __name__ == "__main__":
+    main()

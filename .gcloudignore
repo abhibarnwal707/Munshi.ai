@@ -1,0 +1,11 @@
+.git
+.gitignore
+**/node_modules
+**/.venv
+**/__pycache__
+**/media
+**/.env
+eval/
+docs/
+frontend/dist
+*.wav

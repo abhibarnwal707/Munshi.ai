@@ -38,7 +38,7 @@ CASES = [
     ("Cement padhimoonu bag, 13, UltraTech, challan 6 7 1 9.", 13, "6719"),
     ("Konjam iru, challan 5 5 3 2, 5 5 2 3 illa.", None, "5532"),
     ("இன்னிக்கு இருபத்தி மூணு பேர் வந்தாங்க", 23, None),
-    ("Tata kambi 12 mm, oru ton, challan 3 0 5 5.", 12, "3055"),
+    ("Tata kambi 12 mm, oru ton, challan 3 0 5 5.", 1, "3055"),
     # English
     ("Fifty bags… no, fifteen, one five, Ambuja, challan 4 6 2 0.", 15, "4620"),
     ("Thirty bags, three zero, UltraTech PPC, challan 6 6 9 0.", 30, "6690"),

@@ -221,7 +221,10 @@ def rule_low_confidence(inp: RuleInput) -> list[RuleResult]:
         tq, confident = quantity_with_confidence(inp.transcript)
         spoken = inp.qty_spoken_raw if inp.qty_spoken_raw is not None else inp.qty
         # only a CONFIDENT transcript parse (unit-tagged or post-correction) may overrule the model
-        if confident and tq is not None and spoken is not None and tq != spoken and not inp.qty_confirmed:
+        # compare in either unit: the transcript says "4 ton" while the tool may pass 4 (ton) or 4000 (kg)
+        same = tq is not None and spoken is not None and (
+            tq == spoken or (inp.qty is not None and any(tq * f == inp.qty for f in (1, 50, 100, 1000))))
+        if confident and tq is not None and spoken is not None and not same and not inp.qty_confirmed:
             low("qty", "transcript_disagrees", transcript_qty=_num(tq), tool_qty=_num(spoken))
         td = final_digits(inp.transcript)
         if td and inp.challan_no and td != inp.challan_no and not inp.challan_confirmed \
@@ -398,7 +401,8 @@ _AFFIRM = {
     "haan", "han", "haa", "ha", "haanji", "ji", "theek", "thik", "thick", "sahi", "karo", "kar", "do", "post",
     "yes", "yeah", "yep", "ok", "okay", "okey", "confirm", "confirmed", "correct", "right", "sure", "go",
     "aamaa", "aama", "amaa", "aamam", "sari", "seri", "podu", "pannunga", "pannu", "ama",
-    "हाँ", "हां", "हा", "जी", "ठीक", "सही", "करो", "ஆமா", "ஆமாம்", "சரி", "போடு",
+    "हाँ", "हां", "हा", "जी", "ठीक", "सही", "करो", "कर", "दो", "कीजिए", "हाँजी", "ஆமா", "ஆமாம்", "சரி", "போடு",
+    "போடுங்க", "பண்ணுங்க", "podunga", "go-ahead", "proceed",
 }
 _NEGATE = {
     "nahi", "nahin", "nai", "na", "mat", "galat", "ruko", "cancel", "no", "nope", "wrong", "stop", "wait", "dont",
@@ -413,7 +417,8 @@ def is_affirmative(text: str | None) -> bool:
         return False
     import re
 
-    words = re.findall(r"[\wऀ-ॿ஀-௿']+", text.lower())
+    clean = text.lower().replace("\u0964", " ").replace("\u0965", " ")  # Devanagari danda
+    words = re.findall(r"[\w\u0900-\u0963\u0966-\u097F\u0B80-\u0BFF']+", clean)
     if not words:
         return False
     if any(w in _NEGATE for w in words):

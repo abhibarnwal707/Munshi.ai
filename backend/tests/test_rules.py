@@ -132,3 +132,19 @@ def test_unknown_vendor_offers_two_candidates() -> None:
 ])
 def test_is_affirmative(text: str | None, ok: bool) -> None:
     assert is_affirmative(text) is ok
+
+
+@pytest.mark.parametrize(("text", "ok"), [("करो।", True), ("हाँ, कर दो।", True), ("Seri, podunga.", True),
+                                          ("नहीं।", False)])
+def test_affirmative_devanagari_danda(text: str, ok: bool) -> None:
+    assert is_affirmative(text) is ok
+
+
+def test_transcript_ton_vs_kg_not_flagged() -> None:
+    tata = POLineView("PO-T", 3, D(10000), D(4000), D(62), D(0.5), None)
+    ev = evaluate(replace(BASE, qty=D(4000), qty_spoken_raw=D(4), uom="kg", po_line=tata, max_rate=None,
+                          transcript="Tata ka truck aaya hai 4 टन 12 mm sariya, challan 4417"))
+    assert ev.next_action == NextAction.PROCEED, ev.as_dict()
+    ev = evaluate(replace(BASE, qty=D(4000), qty_spoken_raw=D(4000), uom="kg", po_line=tata, max_rate=None,
+                          transcript="Tata ka truck aaya hai 4 टन 12 mm sariya, challan 4417"))
+    assert ev.next_action == NextAction.PROCEED, ev.as_dict()

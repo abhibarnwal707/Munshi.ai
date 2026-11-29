@@ -83,7 +83,7 @@ def wrong_of(q: float) -> float:
 
 def delivery(lang: str, v: dict, variant: str, site: str) -> dict:
     q = v["qty"]() if variant != "confusable" else R.choice(CONFUSABLE)
-    if variant == "confusable" and v["uom"] in ("kg",):
+    if variant == "confusable" and v["uom"] != "bag":  # sound-alike counts only make sense for bags
         v = PUNE["ambuja"]
     conv = v.get("conv", 1)
     c = challan()
