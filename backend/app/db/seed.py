@@ -303,6 +303,10 @@ async def main(reset: bool, url: str | None) -> None:
             print("[seed] already seeded (use --reset)")
             return
         await seed(db)
+        from app.domain.models import SCHEMA_VERSION, AppMeta
+
+        db.add(AppMeta(key="schema_version", value=SCHEMA_VERSION))
+        await db.commit()
         n = (await db.execute(select(func.count(GRN.id)))).scalar_one()
         mx = (await db.execute(select(func.max(GRN.grn_no)))).scalar_one()
     print(f"[seed] done: 2 sites, {len(USERS)} users, {n} past GRNs (last #{mx}, next #1027), "

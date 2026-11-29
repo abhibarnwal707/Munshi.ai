@@ -357,10 +357,14 @@ async def demo_reset(body: ResetBody, _: User = Depends(current_user)) -> dict[s
     from app.db import base
     from app.db.seed import seed
 
+    from app.domain.models import SCHEMA_VERSION, AppMeta
+
     await base.drop_all()
     await base.create_all()
     async with session_factory()() as db:
         await seed(db)
+        db.add(AppMeta(key="schema_version", value=SCHEMA_VERSION))
+        await db.commit()
     bus.history.clear()
     bus.publish("demo_reset")
     return {"ok": True}

@@ -29,12 +29,27 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     os.environ.setdefault("GOOGLE_CLOUD_LOCATION", s.google_cloud_location)
     os.environ.setdefault("GOOGLE_GENAI_USE_VERTEXAI", "true" if s.google_genai_use_vertexai else "false")
     factory = base.init_engine(s.database_url)
+    from app.db.seed import seed
+    from app.domain.models import SCHEMA_VERSION, AppMeta
+
+    # demo DB migration strategy: if the stored schema version differs, rebuild and reseed (no Alembic in 3 days)
+    version = None
+    try:
+        async with factory() as db:
+            row = await db.get(AppMeta, "schema_version")
+            version = row.value if row else None
+    except Exception:
+        version = None
+    if version != SCHEMA_VERSION:
+        logging.getLogger("munshi").warning("schema %s -> %s: rebuilding demo database", version, SCHEMA_VERSION)
+        await base.drop_all()
     await base.create_all()
     async with factory() as db:
         if not (await db.execute(select(func.count(Site.id)))).scalar_one():
-            from app.db.seed import seed
-
             await seed(db)
+        if await db.get(AppMeta, "schema_version") is None:
+            db.add(AppMeta(key="schema_version", value=SCHEMA_VERSION))
+            await db.commit()
     if s.firestore_enabled:
         bus.enable_firestore(s.google_cloud_project)
     yield

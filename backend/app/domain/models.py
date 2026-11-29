@@ -29,6 +29,9 @@ QTY = Numeric(14, 3)
 MONEY = Numeric(14, 2)
 
 
+SCHEMA_VERSION = "3-accounts"  # bump when tables change: the demo DB is rebuilt + reseeded on startup
+
+
 class Base(DeclarativeBase):
     type_annotation_map = {dict[str, Any]: JSON, list[Any]: JSON}
 
@@ -285,3 +288,9 @@ class Draft(Base):
     status: Mapped[str] = mapped_column(String(16), default="draft")
     ref_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AppMeta(Base):
+    __tablename__ = "app_meta"
+    key: Mapped[str] = mapped_column(String(32), primary_key=True)
+    value: Mapped[str] = mapped_column(String(64))
