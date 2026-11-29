@@ -1,0 +1,37 @@
+# secrets
+.env
+.env.*
+!.env.example
+*.pem
+*-key.json
+*credentials*.json
+service-account*.json
+coupon*.txt
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# node
+node_modules/
+dist/
+.vite/
+
+# eval artifacts (stored in GCS)
+eval/audio/
+eval/runs/
+eval/noise/raw/
+*.wav
+*.mp3
+!eval/record/sample*.wav
+
+# os / editors
+.DS_Store
+.idea/
+.vscode/
