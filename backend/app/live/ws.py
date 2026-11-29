@@ -94,7 +94,16 @@ async def live(ws: WebSocket, site: str = "PNQ-B", lang: str | None = None, ptt:
             elif kind == "photo":
                 st.photos.append(m["photo_id"])
                 what = m.get("kind", "challan")
-                bus.publish("photo", session_id=sid, site=st.site_code, photo_id=m["photo_id"], kind=what)
+                from app.services import photos as photo_store
+                from app.services import vision
+
+                async def _prefetch(pid: str, kind: str) -> dict[str, Any]:
+                    img, mime = await photo_store.load_photo(pid)
+                    return await (vision.read_plate(img, mime) if kind == "truck" else vision.read_challan(img, mime))
+
+                # start reading now: by the time the model calls read_challan the result is (nearly) ready
+                st.vision_tasks[m["photo_id"]] = asyncio.create_task(_prefetch(m["photo_id"], what))
+                bus.publish("photo", session_id=sid, site=st.site_code, photo_id=m["photo_id"], photo_kind=what)
                 tool = "read_truck_plate" if what == "truck" else "read_challan"
                 st.say_system(f"The supervisor uploaded a {what} photo (photo_id={m['photo_id']}). Call {tool} now, "
                               "then continue the entry.")

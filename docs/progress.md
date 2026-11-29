@@ -45,3 +45,12 @@ Evidence log per block of `plan.md` §6.
 - `/pm`: realtime approval cards (SSE) with challan photo, vendor shortages in the last 30 days, reliability, evidence (confirm words, GPS, time); Approve/Reject + note; browser notification + earcon.
 - `/console`: live action log (tool calls with args, deck-named sub-steps, rules, commits incl. refused ones, human decisions, barge-ins, latency), latency p50/p95 + per-turn bar chart, GRN table, stock, site-noise generator + mic dB meter (F), demo checklist + PIN reset (E).
 - Served same-origin by FastAPI from `frontend/dist`.
+
+### Voice fixes (user feedback, 2026-11-29)
+- 1 s end-of-sentence pause: `VAD_SILENCE_DURATION_MS=1000` + END_SENSITIVITY_LOW, and the prompt asks "haan, boliye?" if a sentence sounds unfinished. The latency chip honestly includes this pause (noted on the console).
+- Abbreviations spelled out: spoken templates say "P.O.", "P.M." and the prompt rule says P O / P M / G R N / O P C letter by letter. Verified in transcripts: "P.O. mein 400 tha", "G R N number 1027".
+
+### 2.3 Vision ✅
+- `eval/challans/make_challans.py`: 4 fictional sample challans (SAMPLE watermark, fake addresses/GSTIN, no logos) × clean/phone/hard variants + a truck-plate image (MH12AB4327, one digit off the Ambuja challan's MH12AB4321, for the TRUCK_MISMATCH demo).
+- `eval/vision_eval.py` with `gemini-3.8-flash` (structured JSON, thinking LOW): **12/12 challan numbers, 12/12 quantities, 12/12 rates, 12/12 truck numbers, 1/1 plate**. p50 2.66 s, so vision now **prefetches on upload** (read_challan took 666 ms when the photo arrived first).
+- Live scenarios with photo: `photo` (spoken 380 vs challan 400 → SHORTAGE → GRN 1027) and `overrate` (challan ₹395 > contract ₹370 → OVER_RATE → GRN 1028): **2/2 pass**.

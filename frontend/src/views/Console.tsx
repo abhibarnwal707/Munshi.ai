@@ -28,7 +28,7 @@ function LogRow({ e, args }: { e: BusEvent; args?: Record<string, any> }) {
     case 'approval_requested': icon = '→'; text = <>request_approval sent to PM (delivery {e.delivery_id}) · Pub/Sub munshi-exceptions</>; cls = 'text-amber-300'; break
     case 'human_decision': icon = '👤'; text = <><b>PM {e.decision}</b> GRN #{e.grn_no} · {e.by}{e.note ? ` · “${e.note}”` : ''}</>; cls = 'bg-saffron/25 text-white rounded'; break
     case 'latency': icon = '⏱'; text = <>end of speech → first audio</>; right = fmtMs(e.latency_ms); cls = e.latency_ms < 1000 ? 'text-emerald-300' : e.latency_ms <= 1500 ? 'text-amber-300' : 'text-red-300'; break
-    case 'photo': icon = '📷'; text = <>{e.kind} photo {e.photo_id}</>; break
+    case 'photo': icon = '📷'; text = <>{e.photo_kind} photo {e.photo_id}</>; break
     case 'error': icon = '⚠'; text = <>{e.code}: {e.message}</>; cls = 'text-red-300'; break
     case 'demo_reset': icon = '↺'; text = 'demo data reset'; break
     default: return null

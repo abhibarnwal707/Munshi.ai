@@ -113,15 +113,17 @@ def build_tools(st: SessionState) -> list[FunctionTool]:
         if not pid:
             return {"ok": False, "code": "no_photo", "message_hi": "Pehle challan ki photo bhejiye.",
                     "message_ta": "Challan photo anuppunga.", "message_en": "Please send the challan photo first."}
-        img, mime = await photos.load_photo(pid)
-        r = await vision.read_challan(img, mime)
+        task = st.vision_tasks.pop(pid, None)
+        if task is not None:
+            r = await task
+        else:
+            img, mime = await photos.load_photo(pid)
+            r = await vision.read_challan(img, mime)
         if not r.get("legible", True):  # F6
             return {"ok": False, "code": "photo_unclear", "problem": r.get("problem"),
                     "message_hi": "Photo saaf nahi hai, challan ki dobara photo lijiye.",
                     "message_ta": "Photo theliva illa, thirumba edunga.", "message_en": "Photo unclear, please retake."}
         st.last_challan, st.last_challan_photo = r, pid
-        if r.get("truck_no") and not st.last_truck:
-            pass
         return {"ok": True, "photo_id": pid, **r}
 
     @logged(st)
@@ -130,8 +132,12 @@ def build_tools(st: SessionState) -> list[FunctionTool]:
         pid = photo_id or (st.photos[-1] if st.photos else "")
         if not pid:
             return {"ok": False, "code": "no_photo"}
-        img, mime = await photos.load_photo(pid)
-        r = await vision.read_plate(img, mime)
+        task = st.vision_tasks.pop(pid, None)
+        if task is not None:
+            r = await task
+        else:
+            img, mime = await photos.load_photo(pid)
+            r = await vision.read_plate(img, mime)
         if r.get("legible") and r.get("truck_no"):
             st.last_truck = r["truck_no"]
         return {"ok": True, **r}

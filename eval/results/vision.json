@@ -1,0 +1,333 @@
+{
+ "summary": {
+  "ok_challan_no": "12/12",
+  "ok_qty": "12/12",
+  "ok_rate": "12/12",
+  "ok_truck": "12/12",
+  "latency_p50_ms": 2660
+ },
+ "rows": [
+  {
+   "image": "challan_ambuja_4417.png",
+   "legible": true,
+   "ok_challan_no": true,
+   "ok_qty": true,
+   "ok_rate": true,
+   "ok_truck": true,
+   "read": {
+    "legible": true,
+    "problem": null,
+    "vendor_name": "Ambuja Cement (Sample Dealer)",
+    "challan_no": "4417",
+    "date": "29-11-2026",
+    "truck_no": "MH 12 AB 4321",
+    "lines": [
+     {
+      "item": "OPC 53 Grade Cement",
+      "qty": 400.0,
+      "uom": "Bags",
+      "rate": 385.0
+     }
+    ],
+    "confidence": 1.0
+   },
+   "latency_ms": 5809
+  },
+  {
+   "image": "challan_ambuja_4417_phone.jpg",
+   "legible": true,
+   "ok_challan_no": true,
+   "ok_qty": true,
+   "ok_rate": true,
+   "ok_truck": true,
+   "read": {
+    "legible": true,
+    "problem": null,
+    "vendor_name": "Ambuja Cement (Sample Dealer)",
+    "challan_no": "4417",
+    "date": "29-11-2026",
+    "truck_no": "MH 12 AB 4321",
+    "lines": [
+     {
+      "item": "OPC 53 Grade Cement",
+      "qty": 400.0,
+      "uom": "Bags",
+      "rate": 385.0
+     }
+    ],
+    "confidence": 0.99
+   },
+   "latency_ms": 2283
+  },
+  {
+   "image": "challan_ambuja_4417_hard.jpg",
+   "legible": true,
+   "ok_challan_no": true,
+   "ok_qty": true,
+   "ok_rate": true,
+   "ok_truck": true,
+   "read": {
+    "legible": true,
+    "problem": null,
+    "vendor_name": "Ambuja Cement (Sample Dealer)",
+    "challan_no": "4417",
+    "date": "29-11-2026",
+    "truck_no": "MH 12 AB 4321",
+    "lines": [
+     {
+      "item": "OPC 53 Grade Cement",
+      "qty": 400.0,
+      "uom": "Bags",
+      "rate": 385.0
+     }
+    ],
+    "confidence": 0.95
+   },
+   "latency_ms": 2106
+  },
+  {
+   "image": "challan_ultratech_6620.png",
+   "legible": true,
+   "ok_challan_no": true,
+   "ok_qty": true,
+   "ok_rate": true,
+   "ok_truck": true,
+   "read": {
+    "legible": true,
+    "problem": null,
+    "vendor_name": "UltraTech Cement (Sample Dealer)",
+    "challan_no": "6620",
+    "date": "29-11-2026",
+    "truck_no": "MH 14 QW 7788",
+    "lines": [
+     {
+      "item": "PPC Cement",
+      "qty": 250.0,
+      "uom": "Bags",
+      "rate": 395.0
+     }
+    ],
+    "confidence": 1.0
+   },
+   "latency_ms": 2637
+  },
+  {
+   "image": "challan_ultratech_6620_phone.jpg",
+   "legible": true,
+   "ok_challan_no": true,
+   "ok_qty": true,
+   "ok_rate": true,
+   "ok_truck": true,
+   "read": {
+    "legible": true,
+    "problem": null,
+    "vendor_name": "UltraTech Cement (Sample Dealer)",
+    "challan_no": "6620",
+    "date": "29-11-2026",
+    "truck_no": "MH 14 QW 7788",
+    "lines": [
+     {
+      "item": "PPC Cement",
+      "qty": 250.0,
+      "uom": "Bags",
+      "rate": 395.0
+     }
+    ],
+    "confidence": 0.99
+   },
+   "latency_ms": 3578
+  },
+  {
+   "image": "challan_ultratech_6620_hard.jpg",
+   "legible": true,
+   "ok_challan_no": true,
+   "ok_qty": true,
+   "ok_rate": true,
+   "ok_truck": true,
+   "read": {
+    "legible": true,
+    "problem": null,
+    "vendor_name": "UltraTech Cement (Sample Dealer)",
+    "challan_no": "6620",
+    "date": "29-11-2026",
+    "truck_no": "MH 14 QW 7788",
+    "lines": [
+     {
+      "item": "PPC Cement",
+      "qty": 250.0,
+      "uom": "Bags",
+      "rate": 395.0
+     }
+    ],
+    "confidence": 0.95
+   },
+   "latency_ms": 2392
+  },
+  {
+   "image": "challan_murugan_5523.png",
+   "legible": true,
+   "ok_challan_no": true,
+   "ok_qty": true,
+   "ok_rate": true,
+   "ok_truck": true,
+   "read": {
+    "legible": true,
+    "problem": null,
+    "vendor_name": "Murugan Aggregates (Sample)",
+    "challan_no": "5523",
+    "date": "29-11-2026",
+    "truck_no": "TN09BX1001",
+    "lines": [
+     {
+      "item": "20 mm Jalli (Blue Metal)",
+      "qty": 300.0,
+      "uom": "CFT",
+      "rate": 48.0
+     }
+    ],
+    "confidence": 0.99
+   },
+   "latency_ms": 2348
+  },
+  {
+   "image": "challan_murugan_5523_phone.jpg",
+   "legible": true,
+   "ok_challan_no": true,
+   "ok_qty": true,
+   "ok_rate": true,
+   "ok_truck": true,
+   "read": {
+    "legible": true,
+    "problem": null,
+    "vendor_name": "Murugan Aggregates (Sample)",
+    "challan_no": "5523",
+    "date": "29-11-2026",
+    "truck_no": "TN09BX1001",
+    "lines": [
+     {
+      "item": "20 mm Jalli (Blue Metal)",
+      "qty": 300.0,
+      "uom": "CFT",
+      "rate": 48.0
+     }
+    ],
+    "confidence": 0.95
+   },
+   "latency_ms": 4049
+  },
+  {
+   "image": "challan_murugan_5523_hard.jpg",
+   "legible": true,
+   "ok_challan_no": true,
+   "ok_qty": true,
+   "ok_rate": true,
+   "ok_truck": true,
+   "read": {
+    "legible": true,
+    "problem": null,
+    "vendor_name": "Murugan Aggregates (Sample)",
+    "challan_no": "5523",
+    "date": "29-11-2026",
+    "truck_no": "TN 09 BX 1001",
+    "lines": [
+     {
+      "item": "20 mm Jalli (Blue Metal)",
+      "qty": 300.0,
+      "uom": "CFT",
+      "rate": 48.0
+     }
+    ],
+    "confidence": 0.95
+   },
+   "latency_ms": 3226
+  },
+  {
+   "image": "challan_tata_3017.png",
+   "legible": true,
+   "ok_challan_no": true,
+   "ok_qty": true,
+   "ok_rate": true,
+   "ok_truck": true,
+   "read": {
+    "legible": true,
+    "problem": null,
+    "vendor_name": "Tata Tiscon (Sample Distributor)",
+    "challan_no": "3017",
+    "date": "29-11-2026",
+    "truck_no": "MH 12 KT 5502",
+    "lines": [
+     {
+      "item": "TMT Bar 12 mm Fe550D",
+      "qty": 1.5,
+      "uom": "MT",
+      "rate": 62000.0
+     }
+    ],
+    "confidence": 0.99
+   },
+   "latency_ms": 2660
+  },
+  {
+   "image": "challan_tata_3017_phone.jpg",
+   "legible": true,
+   "ok_challan_no": true,
+   "ok_qty": true,
+   "ok_rate": true,
+   "ok_truck": true,
+   "read": {
+    "legible": true,
+    "problem": null,
+    "vendor_name": "Tata Tiscon (Sample Distributor)",
+    "challan_no": "3017",
+    "date": "29-11-2026",
+    "truck_no": "MH 12 KT 5502",
+    "lines": [
+     {
+      "item": "TMT Bar 12 mm Fe550D",
+      "qty": 1.5,
+      "uom": "MT",
+      "rate": 62000.0
+     }
+    ],
+    "confidence": 0.99
+   },
+   "latency_ms": 2768
+  },
+  {
+   "image": "challan_tata_3017_hard.jpg",
+   "legible": true,
+   "ok_challan_no": true,
+   "ok_qty": true,
+   "ok_rate": true,
+   "ok_truck": true,
+   "read": {
+    "legible": true,
+    "problem": null,
+    "vendor_name": "Tata Tiscon (Sample Distributor)",
+    "challan_no": "3017",
+    "date": "29-11-2026",
+    "truck_no": "MH 12 KT 5502",
+    "lines": [
+     {
+      "item": "TMT Bar 12 mm Fe550D",
+      "qty": 1.5,
+      "uom": "MT",
+      "rate": 62000.0
+     }
+    ],
+    "confidence": 0.95
+   },
+   "latency_ms": 2760
+  },
+  {
+   "image": "truck_MH12AB4327.png",
+   "ok_plate": true,
+   "read": {
+    "truck_no": "MH12AB4327",
+    "legible": true,
+    "confidence": 0.99
+   },
+   "latency_ms": 2561
+  }
+ ]
+}

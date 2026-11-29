@@ -28,6 +28,7 @@ class SessionState:
     user_heard: asyncio.Event = field(default_factory=asyncio.Event)
     # entry context
     photos: list[str] = field(default_factory=list)
+    vision_tasks: dict[str, asyncio.Task[dict[str, Any]]] = field(default_factory=dict)  # prefetch on upload
     last_challan: dict[str, Any] | None = None
     last_challan_photo: str | None = None
     last_truck: str | None = None

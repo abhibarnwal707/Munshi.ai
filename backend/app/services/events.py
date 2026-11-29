@@ -32,7 +32,7 @@ class EventBus:
         except Exception as e:  # pragma: no cover - optional
             log.warning("firestore disabled: %s", e)
 
-    def publish(self, kind: str, **data: Any) -> dict[str, Any]:
+    def publish(self, kind: str, /, **data: Any) -> dict[str, Any]:
         evt = {"id": next(self._ids), "ts": time.time(), "kind": kind, **data}
         self.history.append(evt)
         for q in list(self._subs):

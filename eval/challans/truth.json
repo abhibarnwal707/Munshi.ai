@@ -1,0 +1,53 @@
+{
+  "challan_ambuja_4417": {
+    "challan_no": "4417",
+    "truck_no": "MH12AB4321",
+    "lines": [
+      {
+        "item": "OPC 53 Grade Cement",
+        "qty": 400,
+        "uom": "Bags",
+        "rate": 385
+      }
+    ]
+  },
+  "challan_ultratech_6620": {
+    "challan_no": "6620",
+    "truck_no": "MH14QW7788",
+    "lines": [
+      {
+        "item": "PPC Cement",
+        "qty": 250,
+        "uom": "Bags",
+        "rate": 395
+      }
+    ]
+  },
+  "challan_murugan_5523": {
+    "challan_no": "5523",
+    "truck_no": "TN09BX1001",
+    "lines": [
+      {
+        "item": "20 mm Jalli (Blue Metal)",
+        "qty": 300,
+        "uom": "CFT",
+        "rate": 48
+      }
+    ]
+  },
+  "challan_tata_3017": {
+    "challan_no": "3017",
+    "truck_no": "MH12KT5502",
+    "lines": [
+      {
+        "item": "TMT Bar 12 mm Fe550D",
+        "qty": 1.5,
+        "uom": "MT",
+        "rate": 62000
+      }
+    ]
+  },
+  "truck_MH12AB4327": {
+    "truck_no": "MH12AB4327"
+  }
+}

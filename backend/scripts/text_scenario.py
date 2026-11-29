@@ -33,6 +33,15 @@ SCENARIOS: dict[str, dict[str, Any]] = {
         "Inniki 23 workers vandhaanga, 4 mason, Murugan leave.",
         "Seri, podu.",
     ], "expect_tools": ["mark_attendance", "commit_entry"], "expect_posted": True},
+    "photo": {"site": "PNQ-B", "photo": "../eval/challans/challan_ambuja_4417_phone.jpg", "turns": [
+        "Ambuja ka truck aaya, 380 bag cement, challan 4 4 1 7. Photo bhej di.",
+        "haan, karo.",
+    ], "expect_tools": ["read_challan", "match_delivery", "commit_entry"], "expect_posted": True},
+    "overrate": {"site": "PNQ-B", "photo": "../eval/challans/challan_ultratech_6620_phone.jpg", "turns": [
+        "UltraTech ka 250 bag PPC aaya, challan 6 6 2 0. Photo bhej di.",
+        "haan, theek hai.",
+    ], "expect_tools": ["read_challan", "match_delivery", "commit_entry"], "expect_posted": True,
+        "expect_action": "POST_WITH_APPROVAL"},
     "summary": {"site": "PNQ-B", "turns": ["Aaj kya kya aaya?"], "expect_tools": ["today_summary"],
                 "expect_posted": False},
 }
@@ -46,6 +55,21 @@ async def run(url: str, name: str) -> bool:
     async with websockets.connect(f"{url}?site={sc['site']}&greet=false", max_size=None) as ws:
         ready = json.loads(await ws.recv())
         print(f"== {name} session={ready.get('session_id')} model={ready.get('model')}")
+        if sc.get("photo"):
+            import urllib.request
+            from pathlib import Path
+
+            base = url.replace("ws://", "http://").replace("/ws/live", "")
+            data = Path(sc["photo"]).read_bytes()
+            boundary = "----munshi"
+            body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"kind\"\r\n\r\nchallan\r\n"
+                    f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"c.jpg\"\r\n"
+                    f"Content-Type: image/jpeg\r\n\r\n").encode() + data + f"\r\n--{boundary}--\r\n".encode()
+            req = urllib.request.Request(f"{base}/api/photos", data=body,
+                                         headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+            pid = json.loads(urllib.request.urlopen(req).read())["photo_id"]
+            await ws.send(json.dumps({"type": "photo", "photo_id": pid, "kind": "challan"}))
+            print(f"  📷 uploaded {pid}")
         for turn in sc["turns"]:
             print(f"  USER: {turn}")
             t0 = time.perf_counter()
