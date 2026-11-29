@@ -1,0 +1,13 @@
+# Price table for cost-per-transaction estimates. NEVER hardcode prices in code (CLAUDE.md §11).
+# STATUS: UNVERIFIED. The Vertex AI pricing page renders client-side and could not be fetched automatically.
+# The values below are the planning assumptions from the idea deck (2026-11-25). Verify on
+# https://cloud.google.com/vertex-ai/generative-ai/pricing and set verified: true with the date.
+verified: false
+as_of: "2026-11-25 (idea-deck assumption)"
+usd_to_inr: 84.0
+live:            # gemini-3.8-live, per 1M tokens
+  input_per_1m_usd: 3.0
+  output_per_1m_usd: 12.0
+vision:          # gemini-3.8-flash challan read, per call (approx.)
+  per_call_usd: 0.002
+infra_per_entry_usd: 0.005   # Cloud Run + Cloud SQL + logs, deck assumption

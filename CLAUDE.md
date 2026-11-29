@@ -549,3 +549,14 @@ ai-munshi/
 2. Fetch and skim the current docs listed in Section 1.2. Record the model IDs, config field names and audio formats you confirmed in `docs/decisions.md`.
 3. Do P0, including the `gemini-3.8-live` smoke test. Report the result to the user before moving on.
 4. Proceed phase by phase, updating `docs/progress.md` with evidence at each acceptance criterion.
+
+---
+
+## 19. Build-time deviations (3-day prototype, 2026-11-29; details in `docs/decisions.md`)
+- Live UI updates use a backend **SSE** fan-out; Firestore is the durable `action_log` copy (no client listeners).
+- Frontend is served **same-origin from Cloud Run** (Firebase Hosting can't proxy WebSockets).
+- Shortage policy: **post received qty immediately**, send the shortage exception to the PM (deck version).
+- `match_delivery` creates the draft directly (no separate `prepare_entry` round-trip).
+- Commit guard: the **user's own transcript** must be affirmative with no conflicting numbers; the model's words only need to be non-negative.
+- VAD tuned by eval: START_SENSITIVITY_HIGH, END_SENSITIVITY_LOW, prefix 400 ms, silence 1000 ms (user asked for a pause before replies).
+- Cut for time: FCM push, Cloud Workflows escalation, Looker Studio, Vertex AI Search, Agent Engine, offline sync.

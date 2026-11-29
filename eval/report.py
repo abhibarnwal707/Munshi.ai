@@ -67,6 +67,29 @@ def metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def pricing() -> dict[str, Any]:
+    import re as _re
+
+    txt = (ROOT.parent / "config" / "pricing.yaml").read_text()
+    def val(key: str) -> float:
+        m = _re.search(rf"{key}:\s*([0-9.]+)", txt)
+        return float(m.group(1)) if m else 0.0
+    return {"in": val("input_per_1m_usd"), "out": val("output_per_1m_usd"), "vision": val("per_call_usd"),
+            "infra": val("infra_per_entry_usd"), "inr": val("usd_to_inr"), "verified": "verified: true" in txt}
+
+
+def cost_per_entry(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    p = pricing()
+    us = [r["usage"] for r in rows if r.get("usage") and (r.get("committed") or {}).get("values_ok")]
+    if not us:
+        return None
+    tin = statistics.mean(u["prompt_tokens"] for u in us)
+    tout = statistics.mean(u["response_tokens"] for u in us)
+    usd = tin / 1e6 * p["in"] + tout / 1e6 * p["out"] + p["infra"]
+    return {"tokens_in": round(tin), "tokens_out": round(tout), "usd": usd, "inr": usd * p["inr"],
+            "verified": p["verified"]}
+
+
 def pc(x: float | None) -> str:
     return "—" if x is None else f"{100 * x:.1f}%"
 
@@ -142,6 +165,11 @@ def write_report(runs: list[Path], rows: list[dict[str, Any]]) -> None:
         f"- First-pass number accuracy (before any read-back) over all runs: {pc(m.get('first_pass_number_acc'))}.",
         f"- Latency, end of user speech → first agent audio: p50 {ms(m.get('latency_p50'))}, p95 {ms(m.get('latency_p95'))} "
         "(includes the deliberate 1 s end-of-sentence pause).",
+        "",
+        *(lambda c: [f"- Estimated model + infra cost per completed entry (voice-only): **${c['usd']:.4f} ≈ ₹{c['inr']:.2f}** "
+                     f"(measured mean {c['tokens_in']:,} input / {c['tokens_out']:,} output tokens per session × price table "
+                     f"`config/pricing.yaml`, {'verified' if c['verified'] else 'UNVERIFIED deck-assumption prices'}; token count "
+                     "is the largest per-session context reported by the Live API usage metadata)."] if c else [])(cost_per_entry(rows)),
         "",
         "## Method",
         "",

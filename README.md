@@ -2,8 +2,118 @@
 
 **Speak it on site. It's verified, posted and approved.**
 
-A real-time, voice-to-voice agent on the Gemini Live API for Indian construction sites. Supervisors speak Hindi, Tamil, English, Hinglish or Tanglish over site noise. Munshi reads the challan photo, runs a 3-way match (spoken × challan × open PO), reads the entry back, posts it on a spoken "haan", and routes exceptions to the project manager.
+AI Munshi is a real-time, voice-to-voice clerk for Indian construction sites, built on the **Gemini Live API** (`gemini-3.8-live`, native audio) with **Google ADK** on **Google Cloud**. A site supervisor speaks Hindi, Tamil, English, Hinglish or Tanglish over site noise and snaps the delivery challan. Munshi:
+- understands mid-sentence corrections and barge-in,
+- reads the challan with Gemini Flash,
+- runs a **3-way match (spoken qty × challan × open PO)** and the site rules,
+- **reads the entry back** and posts the GRN, inventory and ledger entries only after a spoken "haan",
+- routes exceptions to the project manager.
 
-> 🚧 Prototype in progress for *Build with Google Gemini* (PS2: voice-driven agentic workflow). See [`plan.md`](plan.md) and [`docs/progress.md`](docs/progress.md).
+Every step is visible in a live action log with latency.
 
-Metrics will appear here only once measured (see `docs/eval-report.md`). Until then: **TBD**.
+> Build with Google Gemini (YourStory × Google Cloud × Hack2Skill), Problem Statement 2: voice-driven agentic workflow.
+
+**Live demo:** https://munshi-130520644672.us-central1.run.app (`/site` supervisor · `/pm` approvals · `/console` ops console)
+**Demo video:** TBD
+
+---
+
+## What the judges asked for, and where to see it
+
+| Ask | Where |
+|---|---|
+| Live Hindi/Tamil **mid-sentence corrections** under loud construction noise | Demo beat 1 + 3; `/console` noise generator with dB meter; corrections struck through on the read-back card |
+| **Validate the >95% number-accuracy target** | [`docs/eval-report.md`](docs/eval-report.md): 130-utterance test set × 4 noise levels, streamed through the real live pipeline. Headline: **TBD (full run in progress)** |
+| Native audio, sub-second turn-taking | Gemini Live audio-to-audio; latency chip per turn; p50/p95 on the console (measured, includes a deliberate 1 s end-of-sentence pause) |
+| Tool calling, multi-step orchestration, HITL, transaction safety | `read_challan → match_delivery → (read-back) → commit_entry → request_approval → PM decision spoken back`; all write tools **BLOCKING** |
+
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph Field
+    S["Supervisor PWA<br/>mic 16 kHz · camera · speaker 24 kHz"]
+    P["PM phone<br/>approve / reject"]
+  end
+  subgraph CR["Cloud Run: one service"]
+    WS["/ws/live<br/>ADK run_live bridge"] --> A["ADK agent 'Munshi'<br/>10 BLOCKING tools"]
+    A --> D["Domain layer (Python)<br/>rules · 2-phase commit · undo"]
+    API["REST + SSE action log"]
+  end
+  S <-->|audio + JSON| WS
+  P <--> API
+  A <-->|bidi audio, tool calls| L["Gemini Live<br/>gemini-3.8-live (Vertex)"]
+  A --> V["Gemini Flash<br/>challan vision, JSON schema"]
+  D --> SQL[("Cloud SQL Postgres<br/>mock ERP, append-only ledgers")]
+  API --> FS[("Firestore action_log")]
+  D --> PS["Pub/Sub munshi-exceptions"]
+  S2[("Cloud Storage photos")]
+  A --> S2
+```
+
+**The model talks and Python decides.** Gemini extracts and converses. Deterministic, unit-tested Python (`backend/app/domain/`) matches against the PO, evaluates 11 exception rules and returns one `next_action` the agent must follow: `PROCEED | POST_WITH_APPROVAL | CLARIFY | ESCALATE | BLOCK`.
+
+### Transaction safety (nothing is posted without a real "haan")
+1. `match_delivery` creates a **draft** and a canonical read-back (challan number digit by digit in the user's language).
+2. `commit_entry` succeeds only if **the user's own words**, taken from the server-side input transcript and not just what the model claims, are a clear yes, contain no negation, and **carry no number that conflicts** with the draft. A tap on Confirm also works.
+3. Idempotency: one posted GRN per (vendor, challan), so duplicates are **blocked** with the original GRN named.
+4. Ledgers are **append-only**: undo (within 2 minutes) writes compensating rows.
+5. An independent Hindi/Tamil/English **number-word parser** cross-checks the model's tool arguments against the transcript, with self-corrections handled ("400… nahi nahi, 380"). Sound-alike numbers (13/30, 17/70) are re-asked digit by digit when the PO or challan says the other one.
+
+### Features
+- Hindi, Hinglish, Tamil, Tanglish and English in and out; site-context priming (vendors, items, workers, open POs).
+- Barge-in with an instant playback flush; push-to-talk fallback for extreme noise.
+- Challan photo → Gemini Flash structured JSON (vendor, challan, truck, lines, rates). The photo is read **as soon as it's uploaded**.
+- 3-way match + exceptions: shortage, over-rate, duplicate, truck mismatch, item mismatch, excess, no PO, unknown vendor/item, low confidence.
+- PM approval in real time with challan photo, vendor reliability and shortage history; the decision is **spoken back** to the supervisor.
+- Real-site features:
+  - Evidence bundle per GRN (photo, confirmation words, GPS, time).
+  - Indian units (brass, unit, ton, bag) and the item inferred from the vendor's open PO.
+  - Today's expected deliveries in the greeting.
+  - Low-stock warning after posting.
+  - ₹ approval limits: small shortages are auto-accepted with a note.
+  - Blurry-photo re-ask.
+  - "photo le lo" opens the camera hands-free.
+  - Haptic outcome patterns.
+  - "aaj kya aaya?" daily summary.
+- Ops Console: live action log (every tool call, rule, refused commit, human decision), per-turn latency chart with p50/p95, GRNs, stock, a demo noise generator with a mic dB meter, and a demo checklist.
+
+## Measured results
+
+From [`docs/eval-report.md`](docs/eval-report.md) and `docs/progress.md`. Numbers are filled in only from real runs.
+
+| Metric | Result |
+|---|---|
+| Number accuracy after read-back @ 5–10 dB SNR | TBD (full run in progress) |
+| False commits | TBD |
+| Challan vision (12 photos incl. blurred/rotated) | **12/12** challan no., qty, rate, truck (`eval/vision_eval.py`) |
+| Domain tests | **168 passing**, 97% coverage on `app/domain` |
+
+## Run it
+
+```bash
+# prerequisites: gcloud (ADC login), Docker, uv, Node 24
+cp .env.example .env                 # project / models / VAD are config, never hardcoded
+make db-up && make seed              # Postgres in Docker + demo data (next GRN 1027)
+cd frontend && npm ci && npm run build && cd ..
+make dev                             # http://localhost:8080  (/site, /pm, /console)
+make test                            # domain tests
+uv run --project backend python backend/scripts/text_scenario.py   # live agent scenarios (typed)
+make eval-quick                      # 20 noisy cases through the live pipeline
+make eval-full                       # 130 cases × {clean, 10, 5, 0 dB} → docs/eval-report.md
+bash infra/setup.sh && bash infra/db.sh && bash infra/deploy.sh   # GCP
+```
+
+Auth uses Vertex AI with Application Default Credentials locally and the `munshi-api` service account on Cloud Run. There are no API keys.
+
+## Repo map
+
+`backend/app/live/ws.py` (live bridge) · `backend/app/agent/` (agent, prompt, tools) · `backend/app/domain/` (numbers, units, matching, rules, ledger) · `frontend/src/` (PWA: AudioWorklets, views) · `eval/` (test set, TTS, noise, runner, report) · `infra/` (setup, db, deploy) · `docs/` (progress log with evidence, decisions, eval report)
+
+## Honest limitations
+- The eval audio is synthetic TTS plus generated noise. Real phone recordings from the team will be added (`eval/record/PROMPTS.md`).
+- The latency figures include a deliberate 1 s pause so supervisors can finish their sentence (requested in testing).
+- Cost per transaction uses **unverified** list prices from the idea deck (`config/pricing.yaml`) × measured tokens.
+- Out of scope for the prototype: multi-line challans, offline sync, and the Gemini Enterprise office agent. These are roadmap items.
+
+All vendor documents in this repo are fictional samples marked "SAMPLE – NOT A REAL DOCUMENT".
