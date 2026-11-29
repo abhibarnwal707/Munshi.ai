@@ -31,9 +31,13 @@ from app.agent.munshi import build_agent, run_config
 from app.agent.prompts import session_start_event
 from app.agent.state import SESSIONS, SessionState
 from app.agent.tools import policy
+from app.auth import user_from_token
 from app.config import get_settings
 from app.db.base import session_factory
 from app.domain import ledger
+from app.domain.models import Site
+from app.domain.relevance import is_on_topic
+from app.services import quota
 from app.services.events import bus
 
 log = logging.getLogger("munshi.live")
@@ -42,16 +46,24 @@ _sessions = InMemorySessionService()
 
 
 @router.websocket("/ws/live")
-async def live(ws: WebSocket, site: str = "PNQ-B", lang: str | None = None, ptt: bool = False,
-               greet: bool = True, user: str | None = None) -> None:
+async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, ptt: bool = False,
+               greet: bool = True, token: str | None = None) -> None:
     await ws.accept()
     s = get_settings()
+    who = await user_from_token(token)
+    if who is None:
+        await ws.send_text(json.dumps({"type": "error", "code": "auth_required", "message": "Please log in again."}))
+        await ws.close(code=4401)
+        return
+    allowance = await quota.can_start_session(who)
+    if not allowance.ok:
+        await ws.send_text(json.dumps({"type": "ended", "code": allowance.reason, "message": allowance.message}))
+        await ws.close(code=4429)
+        return
     async with session_factory()() as db:
-        site_row = await ledger.get_site(db, site)
+        user_site = await db.get(Site, who.site_id) if who.site_id else None
+        site_row = user_site or await ledger.get_site(db, site or "PNQ-B")  # a supervisor works at their own site
         ctx = await ledger.site_context(db, site_row.id)
-        who = await ledger.get_or_create_user(db, user or "Supervisor", "supervisor", site_row.id,
-                                              lang or site_row.language_pref)
-        await db.commit()
     lang = lang or site_row.language_pref
     sid = "S-" + secrets.token_hex(4)
     st = SessionState(session_id=sid, site_id=site_row.id, site_code=site_row.code, site_name=site_row.name,
@@ -63,6 +75,11 @@ async def live(ws: WebSocket, site: str = "PNQ-B", lang: str | None = None, ptt:
     q = LiveRequestQueue()
     st.queue = q
     SESSIONS[sid] = st
+    quota.ACTIVE[who.id] = sid
+    await quota.record(who.id, sessions=1)
+    names = {w["name"].split()[0].lower() for w in ctx["workers"]} | \
+            {v["name"].split()[0].lower() for v in ctx["vendors"]}
+    guard = {"last_activity": time.time(), "tokens": 0, "off_topic": 0, "ended": None}
     send_lock = asyncio.Lock()
 
     async def send_json(obj: dict[str, Any]) -> None:
@@ -76,6 +93,7 @@ async def live(ws: WebSocket, site: str = "PNQ-B", lang: str | None = None, ptt:
     bus.publish("session_start", session_id=sid, site=site_row.code, lang=lang, ptt=ptt, model=s.live_model,
                 user=who.name)
     await send_json({"type": "status", "state": "ready", "session_id": sid, "site": ctx["site"], "user": who.name,
+                     "limits": {"session_seconds": allowance.seconds_left, "idle_seconds": s.idle_timeout_seconds},
                      "expected_today": ctx["expected_today"], "model": s.live_model, "ptt": ptt})
     if greet:
         st.say_system(session_start_event(ctx, lang, who.name))
@@ -95,6 +113,7 @@ async def live(ws: WebSocket, site: str = "PNQ-B", lang: str | None = None, ptt:
         if rms > thr:
             vad["frames"] += 1
             vad["last_voice"] = time.perf_counter()
+            guard["last_activity"] = time.time()
             if vad["frames"] >= 3 and not agent_state["speaking"]:
                 vad["spoke"], vad["awaiting"] = True, True
         else:
@@ -117,10 +136,18 @@ async def live(ws: WebSocket, site: str = "PNQ-B", lang: str | None = None, ptt:
             m = json.loads(msg["text"])
             kind = m.get("type")
             if kind == "text":
+                guard["last_activity"] = time.time()
+                if not is_on_topic(m["text"], names):
+                    guard["off_topic"] += 1
+                    await quota.record(who.id, off_topic=1)
+                else:
+                    guard["off_topic"] = 0
                 st.on_user_text(m["text"])
                 q.send_content(types.Content(role="user", parts=[types.Part(text=m["text"])]))
                 bus.publish("user_turn", session_id=sid, site=st.site_code, text=m["text"], via="text")
             elif kind == "photo":
+                guard["last_activity"] = time.time()
+                await quota.record(who.id, photos=1)
                 st.photos.append(m["photo_id"])
                 what = m.get("kind", "challan")
                 from app.services import photos as photo_store
@@ -172,6 +199,12 @@ async def live(ws: WebSocket, site: str = "PNQ-B", lang: str | None = None, ptt:
                 if final:
                     st.on_user_text(t)
                     bus.publish("user_turn", session_id=sid, site=st.site_code, text=t, via="voice")
+                    if not is_on_topic(t, names):  # server-side relevance guard (independent of the model)
+                        guard["off_topic"] += 1
+                        await quota.record(who.id, off_topic=1)
+                        bus.publish("off_topic", session_id=sid, site=st.site_code, text=t, count=guard["off_topic"])
+                    else:
+                        guard["off_topic"] = 0
                 await send_json({"type": "transcript", "role": "user", "text": t, "partial": not final})
             if ev.output_transcription and ev.output_transcription.text:
                 if not agent_speaking:
@@ -209,6 +242,7 @@ async def live(ws: WebSocket, site: str = "PNQ-B", lang: str | None = None, ptt:
                 await send_json({"type": "turn_complete"})
             if ev.usage_metadata:
                 um = ev.usage_metadata
+                guard["tokens"] = max(guard["tokens"], um.total_token_count or 0)
                 await send_json({"type": "usage", "prompt_tokens": um.prompt_token_count,
                                  "response_tokens": um.candidates_token_count, "total_tokens": um.total_token_count})
                 st.usage["input_tokens"] = max(st.usage["input_tokens"], um.prompt_token_count or 0)
@@ -225,8 +259,38 @@ async def live(ws: WebSocket, site: str = "PNQ-B", lang: str | None = None, ptt:
         while True:
             await send_json(await st.outbox.get())
 
+    async def watchdog() -> None:
+        """Per-user AI limits: session length / daily minutes, idle mic, token budget, off-topic abuse."""
+        t_start, warned = time.time(), False
+        limit_s = allowance.seconds_left
+        while True:
+            await asyncio.sleep(1.0)
+            elapsed = time.time() - t_start
+            reason = None
+            if not warned and limit_s - elapsed <= 20 and limit_s > 40:
+                warned = True
+                await send_json({"type": "notice", "code": "time_warning", "seconds_left": 20,
+                                 "message": "Session ends in 20 seconds (AI time limit)."})
+                st.say_system("In ONE short sentence tell the user this session will close in 20 seconds because of "
+                              "the AI time limit, and to finish the current entry.")
+            if elapsed >= limit_s:
+                reason = ("time_limit", "Session closed: AI time limit reached. Tap the mic to start a new one "
+                                        "if you still have minutes today.")
+            elif time.time() - guard["last_activity"] > s.idle_timeout_seconds:
+                reason = ("idle", "Closed because nobody spoke for a while (saves AI credits). Tap the mic to continue.")
+            elif s.quota_enabled and guard["tokens"] >= allowance.tokens_left:
+                reason = ("token_limit", "Your daily AI limit is used up. It resets at midnight.")
+            elif guard["off_topic"] >= s.off_topic_limit:
+                reason = ("off_topic", "Munshi only helps with site work: deliveries, attendance, petty cash, stock "
+                                       "and approvals. Session closed after repeated off-topic questions.")
+            if reason:
+                guard["ended"] = reason[0]
+                bus.publish("session_limited", session_id=sid, site=st.site_code, user=who.name, reason=reason[0])
+                await send_json({"type": "ended", "code": reason[0], "message": reason[1]})
+                return
+
     t0 = time.time()
-    tasks = [asyncio.create_task(c) for c in (upstream(), downstream(), pump())]
+    tasks = [asyncio.create_task(c) for c in (upstream(), downstream(), pump(), watchdog())]
     try:
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for t in done:
@@ -239,6 +303,10 @@ async def live(ws: WebSocket, site: str = "PNQ-B", lang: str | None = None, ptt:
             t.cancel()
         q.close()
         SESSIONS.pop(sid, None)
-        bus.publish("session_end", session_id=sid, site=st.site_code, seconds=round(time.time() - t0, 1))
+        if quota.ACTIVE.get(who.id) == sid:
+            quota.ACTIVE.pop(who.id, None)
+        await quota.record(who.id, live_seconds=time.time() - t0, tokens=guard["tokens"])
+        bus.publish("session_end", session_id=sid, site=st.site_code, seconds=round(time.time() - t0, 1),
+                    tokens=guard["tokens"], reason=guard["ended"])
         with contextlib.suppress(Exception):
             await ws.close()

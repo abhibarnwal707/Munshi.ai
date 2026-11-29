@@ -47,6 +47,7 @@ from app.domain.models import (
 )
 
 R = random.Random(1027)
+DEMO_PASSWORD = "Munshi@123"  # demo accounts only (ramesh@munshi.demo, anita@munshi.demo, ...); fictional data
 
 SITES = {
     "PNQ-B": dict(name="Sunrise Residency – Tower B", city="Pune", address="Survey 41, Baner Road, Pune 411045",
@@ -140,7 +141,12 @@ async def seed(db: AsyncSession) -> None:
     sites = {code: Site(code=code, **kw) for code, kw in SITES.items()}
     db.add_all(sites.values())
     await db.flush()
-    users = {n: User(name=n, role=r, site_id=sites[s].id, language=lang, phone=ph) for n, r, s, lang, ph in USERS}
+    from app.auth import hash_password
+
+    demo_hash = hash_password(DEMO_PASSWORD)
+    users = {n: User(name=n, role=r, site_id=sites[s].id, language=lang, phone=ph,
+                     email=f"{n.split()[0].lower()}@munshi.demo", password_hash=demo_hash)
+             for n, r, s, lang, ph in USERS}
     db.add_all(users.values())
     vendors = {v[0]: Vendor(name=v[0], aliases=v[1], gstin=v[2], category=v[3], phone=f"020-6600{i:04d}")
                for i, v in enumerate(VENDORS)}

@@ -46,8 +46,9 @@ def start_servers(n: int, base_port: int) -> list[subprocess.Popen[bytes]]:
     for i in range(n):
         env = {**os.environ, "DATABASE_URL": f"sqlite+aiosqlite:///{ROOT / 'runs' / f'eval_{base_port + i}.db'}",
                "FIRESTORE_ENABLED": "false", "PUBSUB_ENABLED": "false", "FRONTEND_DIST": "/nonexistent",
+               "QUOTA_ENABLED": "false", "IDLE_TIMEOUT_SECONDS": "600", "OFF_TOPIC_LIMIT": "99",
                "LOG_LEVEL": "WARNING"}
-        log = open(ROOT / "runs" / f"server_{base_port + i}.log", "wb")
+        log = open(ROOT / "runs" / f"server_{base_port + i}.log", "wb")  # noqa: SIM115 (lives with the process)
         procs.append(subprocess.Popen(["uv", "run", "uvicorn", "app.main:app", "--port", str(base_port + i)],
                                       cwd=BACKEND, env=env, stdout=log, stderr=subprocess.STDOUT))
     for i in range(n):
@@ -60,9 +61,17 @@ def start_servers(n: int, base_port: int) -> list[subprocess.Popen[bytes]]:
     return procs
 
 
-def reset(port: int, pin: str) -> None:
-    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/demo/reset", data=json.dumps({"pin": pin}).encode(),
+def login(port: int, email: str) -> str:
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/auth/login",
+                                 data=json.dumps({"email": email, "password": "Munshi@123"}).encode(),
                                  headers={"Content-Type": "application/json"})
+    return str(json.loads(urllib.request.urlopen(req, timeout=30).read())["token"])
+
+
+def reset(port: int, pin: str) -> None:
+    tok = login(port, "anita@munshi.demo")
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/demo/reset", data=json.dumps({"pin": pin}).encode(),
+                                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {tok}"})
     urllib.request.urlopen(req, timeout=30).read()
 
 
@@ -87,7 +96,8 @@ def check_attendance(rb: dict[str, Any], truth: dict[str, Any]) -> dict[str, boo
 
 
 async def run_job(case: dict[str, Any], snr: float | None, port: int, bank: np.ndarray, seed: int) -> dict[str, Any]:
-    url = f"ws://127.0.0.1:{port}/ws/live?site={case['site']}&greet=false"
+    email = "senthil@munshi.demo" if case["site"] == "MAA-C" else "ramesh@munshi.demo"
+    url = f"ws://127.0.0.1:{port}/ws/live?greet=false&token={await asyncio.to_thread(login, port, email)}"
     rec: dict[str, Any] = {"id": case["id"], "lang": case["lang"], "intent": case["intent"], "variant": case["variant"],
                            "snr": "clean" if snr is None else snr, "rounds": [], "latencies_ms": [],
                            "first_pass": None, "committed": None, "false_commit": False, "clarifications": 0,
@@ -163,7 +173,7 @@ async def run_job(case: dict[str, Any], snr: float | None, port: int, bank: np.n
         last_rb: dict[str, Any] | None = None
         rec["repeats"] = 0
         repeats_left = 2
-        for rnd in range(6):
+        for _rnd in range(6):
             got = await say(part, confirm_sent)
             heard_anything = any(e["type"] in ("transcript", "tool") for e in got)
             if not heard_anything and repeats_left > 0:  # agent didn't react: a real user says it again
@@ -249,7 +259,7 @@ async def main() -> None:
     q: asyncio.Queue[tuple[dict[str, Any], float | None]] = asyncio.Queue()
     for j in jobs:
         q.put_nowait(j)
-    out = open(run_dir / "results.jsonl", "w")
+    out = open(run_dir / "results.jsonl", "w")  # noqa: SIM115 (closed in finally)
     done = 0
 
     async def worker(i: int) -> None:

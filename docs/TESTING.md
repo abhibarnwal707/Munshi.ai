@@ -2,13 +2,35 @@
 
 **Live app:** https://munshi-130520644672.us-central1.run.app
 
+## Accounts
+Log in at `/login`, or create an account with any email and password (supervisor, or project manager with the code `projectmanager`).
+
+| Demo account | Password | Role | Site |
+|---|---|---|---|
+| ramesh@munshi.demo / imran@munshi.demo | `Munshi@123` | supervisor | Pune Tower B |
+| senthil@munshi.demo / kavitha@munshi.demo | `Munshi@123` | supervisor | Chennai Tower C |
+| anita@munshi.demo | `Munshi@123` | project manager | Pune |
+| priya@munshi.demo | `Munshi@123` | project manager | Chennai |
+
 | Screen | Open on | Who |
 |---|---|---|
-| `/site` | phone (Chrome, allow mic + camera) | supervisor: pick your name, then talk |
-| `/pm` | a second phone or laptop tab | project manager: sign in as Anita Desai (Pune) / Priya Raman (Chennai) |
-| `/console` | laptop (big screen) | ops view: flow graphic, conversation, stock, audit trail |
+| `/site` | phone (Chrome, allow mic + camera) | supervisor accounts only |
+| `/pm` | a second phone or laptop tab | project manager accounts only (decisions are recorded under the logged-in PM) |
+| `/console` | laptop (big screen) | any logged-in account |
 
-**Reset before each run:** Console → 🎛 Demo tools → PIN → Reset. This restores 30 days of history; the next GRN is #1027 and today's trucks are open.
+**Reset before each run:** Console → 🎛 Demo tools → PIN → Reset. This restores 30 days of history; the next GRN is #1027 and today's trucks are open. Accounts you created are wiped by a reset too, but the demo accounts are always re-created.
+
+## AI usage limits (per account, server-enforced)
+| Limit | Value |
+|---|---|
+| Voice minutes per day | supervisor 20, project manager 10 (chip "⏳ 20/20 min" on `/site`) |
+| One live session per account at a time | a second tab/device is refused |
+| Max length of one session | 10 min (20-second spoken warning, then it closes) |
+| Idle mic | closes after 90 s with nobody speaking |
+| AI tokens per day | 300,000 per account; 5,000,000 for the whole project |
+| Photo reads per day | 40 per account |
+| Off-topic | Munshi refuses non-site questions; **3 off-topic turns in a row end the session** |
+| New accounts | max 5 per network per hour (stops quota-dodging with many accounts) |
 
 ## What the seeded site looks like today (Pune · Tower B)
 - **Trucks due today:** Ambuja 400 bags OPC 53 · UltraTech 250 bags PPC · Tata 3000 kg 12 mm TMT
@@ -38,6 +60,12 @@
 **Chennai (Tamil / Tanglish):** sign in to `/site` as Senthil or Kavitha (Chennai), then say "Inniki 23 workers vandhaanga, 4 mason, Murugan leave" and "Seri, podu", or "Murugan lorry vandhirukku, 300 cft jalli, challan 5 5 2 3".
 
 **Noise:** Console → Demo tools → Play site noise next to the phone. If the noise is extreme, toggle **PTT** on `/site` before tapping the mic (hold to talk).
+
+## Off-topic and limits check
+- Say "2+2 kitna hota hai?" → "Main sirf site ka kaam karta hoon: delivery, hazri, kharcha…"
+- Say "What is earth?", then "Ek joke sunao" → after the 3rd off-topic turn the session closes with a message.
+- Open `/site` with the same account in a second tab while a session is live → "You already have a live session open".
+- Log in as a supervisor and open `/pm` → 🔒 "This screen is for project managers".
 
 ## Re-billing fraud check (SUSPECTED_DUPLICATE)
 After test 4, say: "Ambuja ka truck aaya, 380 bag, challan 4 9 9 9". It's the same vendor, item and qty within 3 hours under a new challan, so it is posted **with PM approval**, flagged "possible double billing".

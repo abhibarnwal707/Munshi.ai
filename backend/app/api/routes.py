@@ -10,11 +10,21 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import desc, func, select
 
+from app.auth import (
+    ROLES,
+    allow_signup,
+    current_user,
+    hash_password,
+    make_token,
+    require_role,
+    user_from_token,
+    verify_password,
+)
 from app.config import get_settings
 from app.db.base import session_factory
 from app.domain import ledger
@@ -31,7 +41,7 @@ from app.domain.models import (
     User,
     Vendor,
 )
-from app.services import approvals, photos
+from app.services import approvals, photos, quota
 from app.services.events import bus
 
 router = APIRouter(prefix="/api")
@@ -71,37 +81,99 @@ async def sites() -> list[dict[str, Any]]:
         return out
 
 
+# ------------------------------------------------------------------ accounts
+
+
+class Signup(BaseModel):
+    name: str
+    email: str
+    password: str
+    role: str = "supervisor"
+    site: str = "PNQ-B"
+    pm_code: str | None = None
+
+
+class Login(BaseModel):
+    email: str
+    password: str
+
+
+def _session(u: User, site_code: str | None) -> dict[str, Any]:
+    return {"token": make_token(u.id, u.role),
+            "user": {"id": u.id, "name": u.name, "email": u.email, "role": u.role, "site": site_code}}
+
+
+@router.post("/auth/signup")
+async def signup(body: Signup, request: Request) -> dict[str, Any]:
+    email = body.email.strip().lower()
+    if "@" not in email or "." not in email.split("@")[-1] or len(email) > 128:
+        raise HTTPException(400, "Enter a valid email")
+    if len(body.password) < 6:
+        raise HTTPException(400, "Password must be at least 6 characters")
+    if not body.name.strip():
+        raise HTTPException(400, "Enter your name")
+    if body.role not in ROLES:
+        raise HTTPException(400, "Role must be supervisor or pm")
+    if body.role == "pm" and (body.pm_code or "") != get_settings().pm_signup_code:
+        raise HTTPException(403, "Wrong project manager code")
+    if not allow_signup(request.client.host if request.client else "?"):
+        raise HTTPException(429, "Too many accounts created from this network. Try again later.")
+    async with session_factory()() as db:
+        if (await db.execute(select(User).where(User.email == email))).scalar_one_or_none():
+            raise HTTPException(409, "An account with this email already exists. Log in instead.")
+        site = await ledger.get_site(db, body.site)
+        u = User(name=" ".join(body.name.split())[:64], email=email, password_hash=hash_password(body.password),
+                 role=body.role, site_id=site.id, language=site.language_pref)
+        db.add(u)
+        await db.flush()
+        await ledger.audit(db, site.id, u.name, "user_created", "user", u.id, f"New {u.role} account {email}")
+        await db.commit()
+        return _session(u, site.code)
+
+
+@router.post("/auth/login")
+async def login(body: Login) -> dict[str, Any]:
+    async with session_factory()() as db:
+        u = (await db.execute(select(User).where(User.email == body.email.strip().lower(),
+                                                 User.active.is_(True)))).scalar_one_or_none()
+        if u is None or not verify_password(body.password, u.password_hash):
+            raise HTTPException(401, "Wrong email or password")
+        site = await db.get(Site, u.site_id) if u.site_id else None
+        return _session(u, site.code if site else None)
+
+
+@router.get("/auth/me")
+async def me(user: User = Depends(current_user)) -> dict[str, Any]:
+    async with session_factory()() as db:
+        site = await db.get(Site, user.site_id) if user.site_id else None
+    return {"id": user.id, "name": user.name, "email": user.email, "role": user.role,
+            "site": site.code if site else None, "usage": await quota.usage_today(user)}
+
+
+@router.get("/me/usage")
+async def my_usage(user: User = Depends(current_user)) -> dict[str, Any]:
+    return await quota.usage_today(user)
+
+
 @router.get("/users")
-async def users(role: str | None = None, site: str | None = None) -> list[dict[str, Any]]:
+async def users(role: str | None = None, site: str | None = None,
+                _: User = Depends(current_user)) -> list[dict[str, Any]]:
     async with session_factory()() as db:
         q = select(User, Site).join(Site, User.site_id == Site.id, isouter=True).where(User.active.is_(True))
         if role:
             q = q.where(User.role == role)
         if site:
             q = q.where(Site.code == site)
-        return [{"id": u.id, "name": u.name, "role": u.role, "site": s.code if s else None, "phone": u.phone}
+        return [{"id": u.id, "name": u.name, "role": u.role, "site": s.code if s else None}
                 for u, s in (await db.execute(q.order_by(User.name))).all()]
 
 
-class NewUser(BaseModel):
-    name: str
-    role: str = "supervisor"
-    site: str = "PNQ-B"
-
-
-@router.post("/users")
-async def create_user(body: NewUser) -> dict[str, Any]:
-    if body.role not in ("supervisor", "pm", "accounts"):
-        raise HTTPException(400, "bad role")
-    async with session_factory()() as db:
-        site = await ledger.get_site(db, body.site)
-        u = await ledger.get_or_create_user(db, body.name, body.role, site.id)
-        await db.commit()
-        return {"id": u.id, "name": u.name, "role": u.role, "site": body.site}
-
-
 @router.post("/photos")
-async def upload_photo(file: UploadFile = File(...), kind: str = Form("challan")) -> dict[str, Any]:
+async def upload_photo(file: UploadFile = File(...), kind: str = Form("challan"),
+                       user: User = Depends(current_user)) -> dict[str, Any]:
+    allowed = await quota.can_read_photo(user)
+    if not allowed.ok:
+        raise HTTPException(429, allowed.message)
     data = await file.read()
     if len(data) > 12 * 1024 * 1024:
         raise HTTPException(413, "photo too large")
@@ -110,7 +182,7 @@ async def upload_photo(file: UploadFile = File(...), kind: str = Form("challan")
 
 
 @router.get("/photos/{pid}")
-async def get_photo(pid: str) -> Response:
+async def get_photo(pid: str, _: User = Depends(current_user)) -> Response:
     try:
         data, mime = await photos.load_photo(pid)
     except FileNotFoundError as e:
@@ -137,7 +209,8 @@ async def _grn_card(db: Any, g: GRN, vendors: dict[int, Vendor]) -> dict[str, An
 
 
 @router.get("/approvals")
-async def list_approvals(site: str | None = None, status: str = "all", limit: int = 40) -> list[dict[str, Any]]:
+async def list_approvals(site: str | None = None, status: str = "all", limit: int = 40,
+                         _: User = Depends(current_user)) -> list[dict[str, Any]]:
     async with session_factory()() as db:
         vendors = {v.id: v for v in (await db.execute(select(Vendor))).scalars()}
         sites_ = {s.id: s for s in (await db.execute(select(Site))).scalars()}
@@ -170,19 +243,18 @@ class Decision(BaseModel):
 
 
 @router.post("/approvals/{approval_id}")
-async def decide(approval_id: int, body: Decision) -> dict[str, Any]:
+async def decide(approval_id: int, body: Decision, pm: User = Depends(require_role("pm"))) -> dict[str, Any]:
     if body.decision not in ("approved", "rejected"):
         raise HTTPException(400, "decision must be approved|rejected")
-    async with session_factory()() as db:
-        u = (await db.execute(select(User).where(User.name == body.by))).scalars().first()
-    r = await approvals.decide(approval_id, body.decision, body.by, body.note, by_id=u.id if u else None)
+    # the decider is the logged-in PM, never a name sent by the client
+    r = await approvals.decide(approval_id, body.decision, pm.name, body.note, by_id=pm.id)
     if not r.get("ok"):
         raise HTTPException(409, r.get("code", "not_pending"))
     return r
 
 
 @router.get("/audit")
-async def audit_feed(site: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+async def audit_feed(site: str | None = None, limit: int = 50, _: User = Depends(current_user)) -> list[dict[str, Any]]:
     async with session_factory()() as db:
         q = select(AuditEvent)
         if site:
@@ -200,7 +272,7 @@ def _pct(vals: list[float], p: float) -> float | None:
 
 
 @router.get("/console/state")
-async def console_state(site: str = "PNQ-B") -> dict[str, Any]:
+async def console_state(site: str = "PNQ-B", _: User = Depends(current_user)) -> dict[str, Any]:
     async with session_factory()() as db:
         st = await ledger.get_site(db, site)
         vendors = {v.id: v for v in (await db.execute(select(Vendor))).scalars()}
@@ -250,7 +322,9 @@ async def console_state(site: str = "PNQ-B") -> dict[str, Any]:
 
 
 @router.get("/events")
-async def events(request: Request, replay: int = 200) -> StreamingResponse:
+async def events(request: Request, replay: int = 200, token: str | None = None) -> StreamingResponse:
+    if await user_from_token(token or request.headers.get("authorization", "")[7:]) is None:
+        raise HTTPException(401, "login required")
     q = bus.subscribe()
 
     async def gen() -> AsyncIterator[str]:
@@ -277,7 +351,7 @@ class ResetBody(BaseModel):
 
 
 @router.post("/demo/reset")
-async def demo_reset(body: ResetBody) -> dict[str, Any]:
+async def demo_reset(body: ResetBody, _: User = Depends(current_user)) -> dict[str, Any]:
     if body.pin != get_settings().demo_pin:
         raise HTTPException(403, "bad pin")
     from app.db import base

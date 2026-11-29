@@ -49,12 +49,27 @@ class User(Base):
     __tablename__ = "users"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(64))
+    email: Mapped[str | None] = mapped_column(String(128), unique=True, nullable=True)
+    password_hash: Mapped[str | None] = mapped_column(String(160), nullable=True)
     role: Mapped[str] = mapped_column(String(16))  # supervisor | pm | accounts | admin
     site_id: Mapped[int | None] = mapped_column(ForeignKey("sites.id"), nullable=True)
     phone: Mapped[str] = mapped_column(String(20), default="")
     language: Mapped[str] = mapped_column(String(8), default="hi")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class UsageDaily(Base):
+    """AI usage per user per day (voice seconds, tokens, sessions, photo reads, off-topic turns) for quotas."""
+    __tablename__ = "usage_daily"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    day: Mapped[date] = mapped_column(Date)
+    live_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    tokens: Mapped[int] = mapped_column(Integer, default=0)
+    sessions: Mapped[int] = mapped_column(Integer, default=0)
+    photos: Mapped[int] = mapped_column(Integer, default=0)
+    off_topic_turns: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class Worker(Base):

@@ -51,3 +51,9 @@
 - Seed: 30 days of operations (88 GRNs, 6 PM decisions incl. one rejection with payment hold, daily issues, 14 days attendance, petty cash), 7 users; today's instalments open; next GRN #1027.
 - Latency for the console is measured **server-side** (energy VAD on incoming audio → first agent audio byte). The browser figure is kept as `latency_client` for comparison (it failed to fire for the user).
 - `drop_all` reflects the live schema so resets also remove tables from older versions.
+
+## 2026-11-29: Accounts, AI usage limits, scope guard
+- **Accounts:** email + password (scrypt, per-user salt), role supervisor / pm. PM signup needs the code `PM_SIGNUP_CODE` (default "projectmanager"). Bearer tokens are HMAC-SHA256 signed (`AUTH_SECRET` from Secret Manager `munshi-auth-secret`). Browsers can't send headers on WebSocket or EventSource, so those take `?token=`. `/site` is supervisor-only, `/pm` is PM-only, and the console needs any login. The approval decider is always the logged-in PM; the client-sent name is ignored.
+- **Per-user AI limits** (`services/quota.py`, `usage_daily` table, all env-configurable): daily voice minutes by role, daily tokens per user plus a project-wide daily token ceiling, one live session per user, a 10-min session cap with a 20 s spoken warning, a 90 s idle-mic close, 40 photo reads/day, and 5 signups per IP per hour. Usage is persisted when each session ends. The single-session lock is in-memory per Cloud Run instance (max 2 instances); a shared lock (Firestore) is roadmap.
+- **Scope:** the prompt has a strict SCOPE section (refuse non-site questions in one sentence, no tools). The server also has a relevance classifier (`domain/relevance.py`) independent of the model: 3 consecutive off-topic user turns end the session. It can't stop the model's first spoken refusal (native audio streams), which is why both layers exist.
+- Eval workers run with `QUOTA_ENABLED=false`, and scripts log in with demo accounts.

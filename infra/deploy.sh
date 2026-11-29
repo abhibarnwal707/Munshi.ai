@@ -20,7 +20,7 @@ gcloud run deploy "${SERVICE}" --image "${IMAGE}" --region "${REGION}" --service
   --allow-unauthenticated --timeout=3600 --session-affinity --concurrency=40 \
   --min-instances="${MIN}" --max-instances=2 --cpu=1 --memory=1Gi --no-cpu-throttling \
   --add-cloudsql-instances "${PROJECT_ID}:${REGION}:munshi-db" \
-  --set-secrets "DATABASE_URL=munshi-db-url:latest" \
+  --set-secrets "DATABASE_URL=munshi-db-url:latest,AUTH_SECRET=munshi-auth-secret:latest" \
   --update-env-vars "GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${REGION},GOOGLE_GENAI_USE_VERTEXAI=true,PHOTO_STORE=gcs,PUBSUB_ENABLED=true,FIRESTORE_ENABLED=true"
 
 gcloud run services describe "${SERVICE}" --region "${REGION}" --format='value(status.url)'

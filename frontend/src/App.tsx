@@ -1,6 +1,8 @@
 import { BrowserRouter, Route, Routes } from 'react-router-dom'
+import { RequireAuth } from './components/RequireAuth'
 import Console from './views/Console'
 import Home from './views/Home'
+import Login from './views/Login'
 import PM from './views/PM'
 import Site from './views/Site'
 
@@ -9,9 +11,10 @@ export default function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/" element={<Home />} />
-        <Route path="/site" element={<Site />} />
-        <Route path="/pm" element={<PM />} />
-        <Route path="/console" element={<Console />} />
+        <Route path="/login" element={<Login />} />
+        <Route path="/site" element={<RequireAuth role="supervisor"><Site /></RequireAuth>} />
+        <Route path="/pm" element={<RequireAuth role="pm"><PM /></RequireAuth>} />
+        <Route path="/console" element={<RequireAuth><Console /></RequireAuth>} />
       </Routes>
     </BrowserRouter>
   )

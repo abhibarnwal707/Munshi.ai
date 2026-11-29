@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { CameraOverlay } from '../components/Camera'
-import { SignIn, clearIdentity, loadIdentity, type Identity } from '../components/SignIn'
 import { ReadbackCard, type Card } from '../components/ReadbackCard'
-import { uploadPhoto, fmtMs, latencyTone } from '../lib/api'
+import { api, uploadPhoto, fmtMs, latencyTone } from '../lib/api'
+import { getSession, logout, token } from '../lib/auth'
 import { feedback } from '../lib/feedback'
 import { LiveClient, type LiveMsg, type Status } from '../lib/live'
 
@@ -29,8 +29,12 @@ function detectLang(text: string, fallback: string) {
 
 export default function Site() {
   const [params] = useSearchParams()
-  const [me, setMe] = useState<Identity | null>(() => loadIdentity('supervisor'))
-  const site = me?.site ?? params.get('site') ?? 'PNQ-B'
+  const me = getSession()!.user
+  const site = me.site ?? params.get('site') ?? 'PNQ-B'
+  const [usage, setUsage] = useState<{ minutes_left: number; limits: { minutes_per_day: number }; enabled: boolean } | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const refreshUsage = useCallback(() => { api('/api/me/usage').then(setUsage).catch(() => {}) }, [])
+  useEffect(() => { refreshUsage() }, [refreshUsage])
   const [basket, setBasket] = useState<any[]>([])
   const [status, setStatus] = useState<Status>('idle')
   const [siteInfo, setSiteInfo] = useState<{ name: string; language: string; supervisor: string } | null>(null)
@@ -122,6 +126,15 @@ export default function Site() {
       case 'error':
         setBubbles((bs) => [...bs, { id: ids.current++, role: 'system', text: `⚠ ${m.message ?? m.code}`, live: false }])
         break
+      case 'notice':
+        setNotice(m.message)
+        break
+      case 'ended':
+        setNotice(m.message)
+        setStatus('idle')
+        setBubbles((bs) => [...bs, { id: ids.current++, role: 'system', text: `⛔ ${m.message}`, live: false }])
+        setTimeout(refreshUsage, 1500)
+        break
     }
   }, [push, closeBubbles])
 
@@ -141,7 +154,8 @@ export default function Site() {
     })
     client.current = c
     try {
-      await c.start({ site, ptt, mic, user: me?.name ?? '' })
+      setNotice(null)
+      await c.start({ site, ptt, mic, token: token() })
       navigator.geolocation?.getCurrentPosition((p) => c.json({ type: 'geo', lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }), () => {}, { timeout: 8000 })
     } catch (e) {
       setStatus('error')
@@ -150,7 +164,7 @@ export default function Site() {
     }
   }
 
-  async function stop() { await client.current?.stop(); client.current = null; setStatus('idle') }
+  async function stop() { await client.current?.stop(); client.current = null; setStatus('idle'); setTimeout(refreshUsage, 1500) }
 
   async function onPhoto(blob: Blob, kind: 'challan' | 'truck') {
     setCamera(null)
@@ -160,7 +174,6 @@ export default function Site() {
   }
 
   const live = status === 'ready' || status === 'reconnecting'
-  if (!me) return <SignIn role="supervisor" defaultSite={params.get('site') ?? undefined} onDone={setMe} />
   const t = T[(lang as keyof typeof T)] ?? T.hi
   const sorted = [...lats].sort((a, b) => a - b)
   const p50 = sorted.length ? sorted[Math.floor((sorted.length - 1) / 2)] : null
@@ -173,7 +186,7 @@ export default function Site() {
           <div className="min-w-0">
             <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-saffron">AI Munshi</div>
             <div className="truncate text-lg font-bold">{siteInfo?.name ?? (site === 'MAA-C' ? 'Tower C · Chennai' : 'Tower B · Pune')}</div>
-            <button disabled={live} onClick={() => { clearIdentity('supervisor'); setMe(null) }} className="text-xs text-white/70 underline-offset-2 hover:underline disabled:no-underline">👷 {me.name} · change</button>
+            <button disabled={live} onClick={logout} className="text-xs text-white/70 underline-offset-2 hover:underline disabled:no-underline">👷 {me.name} · log out</button>
           </div>
           <div className={`h-3 w-3 shrink-0 rounded-full ${status === 'ready' ? 'bg-ok' : status === 'reconnecting' || status === 'connecting' ? 'bg-warn animate-pulse' : status === 'error' ? 'bg-bad' : 'bg-white/30'}`} title={status} />
         </div>
@@ -181,10 +194,12 @@ export default function Site() {
           <span className="rounded-full bg-saffron/20 px-3 py-1 text-saffron">{LANG_LABEL[lang] ?? lang}</span>
           <span className={`tabular rounded-full px-3 py-1 ${latencyTone(latency)}`}>Response {fmtMs(latency)}</span>
           {p50 != null && <span className="tabular text-xs text-white/60">p50 {fmtMs(p50)} · n={lats.length}</span>}
-          {ptt && <span className="ml-auto rounded bg-white/10 px-2 py-0.5 text-xs">PTT</span>}
+          {usage?.enabled && <span className={`ml-auto rounded-full px-2.5 py-1 text-xs ${usage.minutes_left < 3 ? 'bg-bad' : 'bg-white/10'}`} title="AI voice minutes left today">⏳ {usage.minutes_left}/{usage.limits.minutes_per_day} min</span>}
+          {ptt && <span className="rounded bg-white/10 px-2 py-0.5 text-xs">PTT</span>}
         </div>
         {status === 'reconnecting' && <div className="mt-2 rounded bg-warn px-3 py-1 text-sm">Reconnecting… / जुड़ रहा है…</div>}
         {!online && <div className="mt-2 rounded bg-bad px-3 py-1 text-sm">Offline: no network</div>}
+        {notice && <div className="mt-2 rounded bg-warn px-3 py-1.5 text-sm">{notice}</div>}
       </header>
 
       {/* transcript */}

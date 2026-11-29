@@ -16,8 +16,8 @@ OUT = Path(__file__).parent / "testset" / "cases.jsonl"
 R = random.Random(2026)
 
 DIGITS = {
-    "hi": "शून्य एक दो तीन चार पांच छह सात आठ नौ".split(),
-    "ta": "பூஜ்யம் ஒன்று இரண்டு மூன்று நான்கு ஐந்து ஆறு ஏழு எட்டு ஒன்பது".split(),
+    "hi": ["शून्य", "एक", "दो", "तीन", "चार", "पांच", "छह", "सात", "आठ", "नौ"],
+    "ta": ["பூஜ்யம்", "ஒன்று", "இரண்டு", "மூன்று", "நான்கு", "ஐந்து", "ஆறு", "ஏழு", "எட்டு", "ஒன்பது"],
 }
 
 # vendor key -> site, display names per script, item, base uom, (spoken unit options), qty sampler

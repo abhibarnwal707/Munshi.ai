@@ -40,6 +40,24 @@ class Settings(BaseSettings):
     shortage_auto_accept_inr: Decimal = Decimal(2000)
     require_voice_transcript: bool = True
     demo_pin: str = "1027"
+
+    # --- accounts ---
+    auth_secret: str = "dev-only-change-me"  # set AUTH_SECRET on Cloud Run
+    auth_token_ttl_hours: int = 72
+    pm_signup_code: str = "projectmanager"
+    signups_per_ip_per_hour: int = 5
+
+    # --- AI usage limits (per user unless noted) ---
+    quota_enabled: bool = True
+    quota_supervisor_minutes_per_day: int = 20
+    quota_pm_minutes_per_day: int = 10
+    quota_tokens_per_day: int = 300_000
+    quota_sessions_per_day: int = 40
+    quota_photos_per_day: int = 40
+    quota_global_tokens_per_day: int = 5_000_000  # whole project
+    session_max_minutes: int = 10
+    idle_timeout_seconds: int = 90  # no user speech -> close the live session
+    off_topic_limit: int = 3  # consecutive off-topic turns -> end session
     default_site_code: str = "PNQ-B"
 
 

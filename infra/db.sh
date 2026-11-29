@@ -19,5 +19,12 @@ gcloud secrets add-iam-policy-binding munshi-db-url \
   --member="serviceAccount:munshi-api@${PROJECT_ID}.iam.gserviceaccount.com" \
   --role=roles/secretmanager.secretAccessor >/dev/null
 echo "DB ready; secret munshi-db-url updated."
+# token-signing key for account logins (never in env files or git)
+gcloud secrets describe munshi-auth-secret >/dev/null 2>&1 || \
+  python3 -c "import secrets;print(secrets.token_urlsafe(48),end='')" | \
+  gcloud secrets create munshi-auth-secret --data-file=- --replication-policy=automatic
+gcloud secrets add-iam-policy-binding munshi-auth-secret \
+  --member="serviceAccount:munshi-api@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role=roles/secretmanager.secretAccessor >/dev/null
 echo "Stop when idle:  gcloud sql instances patch ${INSTANCE} --activation-policy=NEVER"
 echo "Start again:     gcloud sql instances patch ${INSTANCE} --activation-policy=ALWAYS"

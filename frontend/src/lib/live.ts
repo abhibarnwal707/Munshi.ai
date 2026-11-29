@@ -17,7 +17,7 @@ export class LiveClient {
   private playNode: AudioWorkletNode | null = null
   private stream: MediaStream | null = null
   private closedByUser = false
-  private opts = { site: 'PNQ-B', ptt: false, mic: true, user: '' }
+  private opts = { site: 'PNQ-B', ptt: false, mic: true, token: '' }
   // client VAD for latency (end of user speech -> first agent audio byte)
   private noiseFloor = 0.01
   private speechFrames = 0
@@ -78,7 +78,7 @@ export class LiveClient {
 
   private connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-    const q = new URLSearchParams({ site: this.opts.site, ptt: String(this.opts.ptt), user: this.opts.user })
+    const q = new URLSearchParams({ site: this.opts.site, ptt: String(this.opts.ptt), token: this.opts.token })
     const ws = new WebSocket(`${proto}://${location.host}/ws/live?${q}`)
     ws.binaryType = 'arraybuffer'
     this.ws = ws
@@ -96,10 +96,11 @@ export class LiveClient {
       if (m.type === 'interrupted') this.flush()
       if (m.type === 'latency' && typeof m.latency_ms === 'number') this.h.onLatency?.(m.latency_ms) // server-measured
       if (m.type === 'status' && m.state === 'ready') this.h.onStatus('ready')
+      if (m.type === 'ended') { this.closedByUser = true; this.ws?.close(); this.flush() } // a limit ended the session
       this.h.onMessage(m)
     }
-    ws.onclose = () => {
-      if (this.closedByUser) { this.h.onStatus('closed'); return }
+    ws.onclose = (ev) => {
+      if (this.closedByUser || ev.code === 4401 || ev.code === 4429) { this.closedByUser = true; this.h.onStatus('closed'); return }
       this.h.onStatus('reconnecting')
       setTimeout(() => !this.closedByUser && this.connect(), 1200)
     }

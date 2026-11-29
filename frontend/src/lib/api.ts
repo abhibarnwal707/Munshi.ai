@@ -1,8 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
+import { token } from './auth'
+
+export class ApiError extends Error { status: number; constructor(status: number, msg: string) { super(msg); this.status = status } }
 
 export async function api<T = any>(path: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(path, init)
-  if (!r.ok) throw new Error(`${r.status} ${await r.text()}`)
+  const headers = new Headers(init?.headers)
+  const tk = token()
+  if (tk) headers.set('Authorization', `Bearer ${tk}`)
+  const r = await fetch(path, { ...init, headers })
+  if (r.status === 401 && !path.startsWith('/api/auth/')) {
+    localStorage.removeItem('munshi.session'); location.href = '/login'
+  }
+  if (!r.ok) {
+    let msg = await r.text()
+    try { msg = JSON.parse(msg).detail ?? msg } catch { /* plain text */ }
+    throw new ApiError(r.status, msg)
+  }
   return r.json()
 }
 
@@ -22,7 +35,7 @@ export function useEvents(onEvent: (e: BusEvent) => void, replay = 300) {
   cb.current = onEvent
   const [connected, setConnected] = useState(false)
   useEffect(() => {
-    const es = new EventSource(`/api/events?replay=${replay}`)
+    const es = new EventSource(`/api/events?replay=${replay}&token=${encodeURIComponent(token())}`)
     es.onopen = () => setConnected(true)
     es.onerror = () => setConnected(false)
     es.onmessage = (m) => cb.current(JSON.parse(m.data))

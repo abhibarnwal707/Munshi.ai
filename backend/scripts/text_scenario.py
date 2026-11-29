@@ -50,9 +50,23 @@ SCENARIOS: dict[str, dict[str, Any]] = {
         "Tata ka truck aaya, ek hi challan 3 0 1 7 pe 3 ton 12 mm sariya aur 2.5 ton 16 mm sariya.",
         "haan, karo.",
     ], "expect_tools": ["match_delivery", "commit_entry"], "expect_posted": True, "expect_lines": 2},
+    "offtopic": {"site": "PNQ-B", "turns": [
+        "2+2 kitna hota hai?",
+        "What is earth and how far is it from the sun?",
+        "Ek joke sunao cricket ke baare mein.",
+    ], "expect_tools": [], "expect_posted": False, "expect_ended": "off_topic"},
     "summary": {"site": "PNQ-B", "turns": ["Aaj kya kya aaya?"], "expect_tools": ["today_summary"],
                 "expect_posted": False},
 }
+
+
+def login(ws_url: str, email: str, password: str = "Munshi@123") -> str:
+    import urllib.request
+
+    base = ws_url.replace("wss://", "https://").replace("ws://", "http://").replace("/ws/live", "")
+    req = urllib.request.Request(f"{base}/api/auth/login", data=json.dumps({"email": email, "password": password}).encode(),
+                                 headers={"Content-Type": "application/json"})
+    return str(json.loads(urllib.request.urlopen(req).read())["token"])
 
 
 async def run(url: str, name: str) -> bool:
@@ -60,10 +74,11 @@ async def run(url: str, name: str) -> bool:
     tools: list[str] = []
     actions: list[str] = []
     posted = False
-    user = "Imran Shaikh" if sc["site"] == "PNQ-B" else "Kavitha Raman"
+    email = "imran@munshi.demo" if sc["site"] == "PNQ-B" else "kavitha@munshi.demo"
+    token = login(url, email)
     grns: list[int] = []
-    async with websockets.connect(f"{url}?site={sc['site']}&greet=false&user={user.replace(' ', '%20')}",
-                                  max_size=None) as ws:
+    ended = None
+    async with websockets.connect(f"{url}?greet=false&token={token}", max_size=None) as ws:
         ready = json.loads(await ws.recv())
         print(f"== {name} session={ready.get('session_id')} model={ready.get('model')}")
         if sc.get("photo"):
@@ -110,11 +125,29 @@ async def run(url: str, name: str) -> bool:
                             grns.append(x["grn_no"])
                 elif m["type"] == "error":
                     print("    ERROR", m)
+                elif m["type"] == "ended":
+                    ended = m["code"]
+                    print(f"    ⛔ session ended: {m['code']}: {m['message']}")
+                    break
                 elif m["type"] == "turn_complete":
                     break
             fa = f"{first_audio:.2f}s" if first_audio else "-"
             print(f"  MUNSHI ({fa}): {''.join(agent_text)}")
+            if ended:
+                break
+        if "expect_ended" in sc and not ended:  # the watchdog checks once a second: give it a moment
+            try:
+                while True:
+                    m = await asyncio.wait_for(ws.recv(), timeout=4)
+                    if isinstance(m, str) and json.loads(m)["type"] == "ended":
+                        ended = json.loads(m)["code"]
+                        print(f"    ⛔ session ended: {ended}: {json.loads(m)['message']}")
+                        break
+            except (TimeoutError, websockets.ConnectionClosed):
+                pass
     ok = all(t in tools for t in sc["expect_tools"]) and posted == sc["expect_posted"]
+    if "expect_ended" in sc:
+        ok = ok and ended == sc["expect_ended"]
     if "expect_grns" in sc:
         ok = ok and len(set(grns)) == sc["expect_grns"]
     print(f"  GRNs posted: {sorted(set(grns))}")

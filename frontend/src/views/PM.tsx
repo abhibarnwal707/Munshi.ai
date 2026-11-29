@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { SignIn, clearIdentity, loadIdentity, type Identity } from '../components/SignIn'
+import { getSession, logout } from '../lib/auth'
 import { api, useEvents, type BusEvent } from '../lib/api'
 import { feedback } from '../lib/feedback'
 
@@ -12,7 +12,7 @@ const inr = (v?: number | null) => (v == null ? '—' : `₹${Math.round(v).toLo
 const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—')
 
 export default function PM() {
-  const [me, setMe] = useState<Identity | null>(() => loadIdentity('pm'))
+  const me = getSession()!.user
   const [tab, setTab] = useState<'pending' | 'history'>('pending')
   const [items, setItems] = useState<Ap[]>([])
   const [notes, setNotes] = useState<Record<number, string>>({})
@@ -21,9 +21,8 @@ export default function PM() {
   const first = useRef(true)
 
   const load = useCallback(async () => {
-    if (!me) return
-    setItems(await api<Ap[]>(`/api/approvals?site=${me.site}&status=all&limit=60`))
-  }, [me])
+    setItems(await api<Ap[]>(`/api/approvals?site=${me.site ?? 'PNQ-B'}&status=all&limit=60`))
+  }, [me.site])
   useEffect(() => { load(); if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission() }, [load])
   useEvents((e: BusEvent) => {
     if (e.kind === 'approval_requested' && !first.current) {
@@ -35,13 +34,12 @@ export default function PM() {
   }, 0)
   useEffect(() => { const t = setTimeout(() => (first.current = false), 1500); return () => clearTimeout(t) }, [])
 
-  if (!me) return <SignIn role="pm" onDone={setMe} />
 
   async function decide(a: Ap, decision: 'approved' | 'rejected') {
     setBusy(a.approval_id)
     try {
       await api(`/api/approvals/${a.approval_id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ decision, by: me!.name, note: notes[a.approval_id] || null }) })
+        body: JSON.stringify({ decision, note: notes[a.approval_id] || null }) })  // decider = logged-in PM (server-side)
       feedback(decision === 'approved' ? 'posted' : 'blocked')
       await load()
     } finally { setBusy(null) }
@@ -59,7 +57,7 @@ export default function PM() {
             <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-saffron">AI Munshi · Approvals</div>
             <div className="text-lg font-bold">{me.name}</div>
           </div>
-          <button className="text-xs text-white/70" onClick={() => { clearIdentity('pm'); setMe(null) }}>switch</button>
+          <button className="text-xs text-white/70" onClick={logout}>log out</button>
         </div>
         <div className="mt-3 flex">
           {(['pending', 'history'] as const).map((t) => (
