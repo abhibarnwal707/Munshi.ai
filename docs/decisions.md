@@ -33,3 +33,10 @@
 **Sample/doc moves**: `bidi-demo` was removed from adk-samples on 2026-07-23 (repo now `google/adk-recipes`). We follow its structure from commit `9bf35ee`: upstream/downstream tasks under `asyncio.gather`, binary WebSocket frames for audio, JSON for text/image, and AudioWorklets `pcm-recorder-processor` / `pcm-player-processor` with an `endOfAudio` flush on interrupt. The ADK streaming docs moved to `adk.dev/live/...`.
 
 **Cloud Run WebSockets**: timeout up to 60 min (set to max), affinity is best-effort (the client must reconnect), keep end-to-end HTTP/2 off, and an open WebSocket keeps the instance billed.
+
+## 2026-11-29: Build simplifications (domain)
+- One line per delivery (delivery_lines folded into deliveries); multi-line challans are roadmap.
+- `match_delivery` creates the draft directly when postable (merges CLAUDE.md's `prepare_entry`), saving one tool round-trip of latency.
+- Schema via `Base.metadata.create_all` + seed script (no Alembic) for the 3-day build.
+- Fuzzy scoring uses rapidfuzz WRatio only; token_set_ratio scored subsets ('cement' ⊂ 'ppc cement') as 100 and caused OPC/PPC ties.
+- Generic cement/sariya words are resolved by the vendor's open PO lines; if still ambiguous → CLARIFY.

@@ -25,3 +25,9 @@ Evidence log per block of `plan.md` §6.
 - `numbers.py` (Hindi/Devanagari/Tamil/Tanglish/English parser, corrections, digit sequences, confusable pairs), `units.py` (brass/unit/ton/quintal/bag), `matching.py` (rapidfuzz, multi-script aliases, plates), `rules.py` (11 exception types → next_action; shortage auto-accept limit; confirmation guard).
 - Evidence: `uv run pytest`: **125 passed**. Domain coverage **98%**. `ruff` clean. `mypy --strict app/domain` clean.
 - Next: SQLAlchemy models + ledger (2-phase commit, undo, idempotency) + seed.
+
+### 1.5b Domain (DB + ledger + seed) ✅
+- `models.py` (portable SQLAlchemy 2), `ledger.py` (match → draft → guarded commit → posted; undo with compensating rows; PM approve/reject with payment hold; attendance/expense drafts; site context; today summary; stock nudge), `db/seed.py` (Pune Tower B + Chennai Tower C, demo fixtures, next GRN 1027).
+- Smart touches: the item is inferred or disambiguated from the vendor's open PO ("Ambuja ka 380 bag" → Cement OPC 53; "Tata sariya" → asks 12 mm or 16 mm), and units convert (1.5 ton → 1500 kg, 2 brass → 200 cft).
+- Evidence: **154 tests pass** (29 ledger scenarios on SQLite), domain coverage **97%**, mypy strict clean. Postgres 16 (Docker): seeded, beat-1 flow `POST_WITH_APPROVAL → GRN 1027 posted (pending SHORTAGE) → stock 3.8 days (low) → undo reversed −380`.
+- Decision: `create_all` instead of Alembic for the 3-day build (logged).

@@ -59,8 +59,8 @@ def _score(query: str, alias: str) -> float:
         return 0.0
     if q == a:
         return 100.0
-    # token_set handles "ambuja cement opc" vs "ambuja"; partial handles prefixes. WRatio blends both.
-    return max(fuzz.WRatio(q, a), fuzz.token_set_ratio(q, a))
+    # WRatio blends partial + token ratios; token_set_ratio alone scores subsets ("cement" in "ppc cement") as 100.
+    return float(fuzz.WRatio(q, a))
 
 
 def match(query: str | None, entities: Iterable[Entity], *, top: int = 3,
