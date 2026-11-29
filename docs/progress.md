@@ -39,3 +39,9 @@ Evidence log per block of `plan.md` §6.
   - nahi → `cancel_entry`, nothing posted. duplicate 6601 → BLOCK citing GRN 1024. Tanglish attendance → A-1 posted after "Seri, podu". "Aaj kya kya aaya?" → `today_summary`.
   - Later turns' first audio 1.3–1.5 s in text mode (includes the tool round-trip). The first turn is ~4–5 s (session warm-up).
 - Prompt TODOs: use challan_words in the reply language (one Hinglish reply used English digits); Tamil read-back should be in Tamil/Tanglish.
+
+### 1.6b Frontend (React + Vite + TS + Tailwind) ✅ (builds; manual mic test pending)
+- `/site`: AudioWorklet capture (48k→16k PCM16, 50 ms frames, RMS) and 24 kHz playback ring buffer with an instant flush on `interrupted`; client energy-VAD latency chip (improvement D) colour-coded <1 s / ≤1.5 s / >1.5 s with p50; streaming transcript bubbles (partial chunks → final replace, a pattern verified against ADK); read-back card with correction diff (G: ~~4471~~ 4417), exception badges, tap Confirm, 2-min Undo countdown; camera overlay with 3-2-1 auto-capture, triggered by "photo le lo" (F7); haptics + earcons (F8); geolocation evidence (F1); PTT toggle; typed fallback; offline/reconnecting banners.
+- `/pm`: realtime approval cards (SSE) with challan photo, vendor shortages in the last 30 days, reliability, evidence (confirm words, GPS, time); Approve/Reject + note; browser notification + earcon.
+- `/console`: live action log (tool calls with args, deck-named sub-steps, rules, commits incl. refused ones, human decisions, barge-ins, latency), latency p50/p95 + per-turn bar chart, GRN table, stock, site-noise generator + mic dB meter (F), demo checklist + PIN reset (E).
+- Served same-origin by FastAPI from `frontend/dist`.

@@ -1,0 +1,25 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Noto Sans", "Noto Sans Devanagari", "Noto Sans Tamil", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --color-ink: #0b1b3a;
+  --color-ink-2: #1d2f57;
+  --color-paper: #f4f1ea;
+  --color-card: #ffffff;
+  --color-saffron: #f07a1a;
+  --color-saffron-d: #c85e0b;
+  --color-ok: #138a4a;
+  --color-warn: #b7791f;
+  --color-bad: #c0262d;
+  --color-muted: #5b6478;
+  --color-line: #dcd6c8;
+}
+
+html, body, #root { height: 100%; }
+body { background: var(--color-paper); color: var(--color-ink); -webkit-tap-highlight-color: transparent; }
+.tabular { font-variant-numeric: tabular-nums; }
+@keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 rgba(240,122,26,.55);} 100% { box-shadow: 0 0 0 28px rgba(240,122,26,0);} }
+.mic-live { animation: pulse-ring 1.4s ease-out infinite; }
+@keyframes slide-in { from { opacity: 0; transform: translateY(6px);} to { opacity: 1; transform: none;} }
+.slide-in { animation: slide-in .18s ease-out; }
