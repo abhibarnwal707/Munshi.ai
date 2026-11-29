@@ -96,7 +96,7 @@ async def run_job(case: dict[str, Any], snr: float | None, port: int, bank: np.n
     level = noise_level_for(main, snr)
     noise = NoiseSource(bank, level, seed) if snr is not None else None
     events: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
-    state = {"first_audio": None, "speech_end": None}
+    state = {"first_audio": None, "speech_end": None, "audio_bytes": 0}
 
     async with websockets.connect(url, max_size=None, open_timeout=20) as ws:
         json.loads(await ws.recv())
@@ -106,6 +106,7 @@ async def run_job(case: dict[str, Any], snr: float | None, port: int, bank: np.n
                 if isinstance(m, bytes):
                     if state["speech_end"] is not None and state["first_audio"] is None:
                         state["first_audio"] = time.perf_counter()
+                    state["audio_bytes"] += len(m)
                     continue
                 ev = json.loads(m)
                 if ev["type"] == "usage":
@@ -123,7 +124,7 @@ async def run_job(case: dict[str, Any], snr: float | None, port: int, bank: np.n
             audio = np.concatenate([lead, speech])
             if noise is not None:
                 audio = np.clip(audio + noise.take(len(audio)), -1, 1)
-            state["first_audio"], state["speech_end"] = None, None
+            state["first_audio"], state["speech_end"], state["audio_bytes"] = None, None, 0
             t0 = time.perf_counter()
             for i in range(0, len(audio), CHUNK):
                 await ws.send(to_pcm16(audio[i:i + CHUNK]))
@@ -147,6 +148,12 @@ async def run_job(case: dict[str, Any], snr: float | None, port: int, bank: np.n
                 await asyncio.sleep(0.05)
             if state["first_audio"] is not None:
                 rec["latencies_ms"].append(round((state["first_audio"] - state["speech_end"]) * 1000))
+                # a real supervisor hears the whole read-back before replying: wait out its playback + reaction time
+                play_until = state["first_audio"] + state["audio_bytes"] / 2 / 24000 + 0.6
+                while time.perf_counter() < play_until:
+                    tail = noise.take(CHUNK) if noise is not None else np.zeros(CHUNK, dtype=np.float32)
+                    await ws.send(to_pcm16(tail))
+                    await asyncio.sleep(0.05)
             return got
 
         tool_name = "match_delivery" if case["intent"] == "delivery" else "mark_attendance"

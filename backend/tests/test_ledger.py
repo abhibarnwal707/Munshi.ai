@@ -327,3 +327,10 @@ async def test_yes_with_conflicting_challan_is_refused(db: AsyncSession) -> None
     c = await ledger.commit_entry(db, draft_id=r["draft_id"], session_id=SID, confirmation_text="haan",
                                   user_transcript="haan 380 bag hai")
     assert c["ok"] is True
+
+
+async def test_kar_do_is_not_a_number(db: AsyncSession) -> None:
+    r = await beat1(db, transcript=None)
+    c = await ledger.commit_entry(db, draft_id=r["draft_id"], session_id=SID, confirmation_text="haan kar do",
+                                  user_transcript="हाँ, कर दो।")
+    assert c["ok"] is True, c

@@ -115,3 +115,9 @@ def test_challan_aware(text: str, qty: int | None, confident: bool, digits: str)
     assert (q == Decimal(qty) if qty is not None else q is None), (text, q)
     assert conf is confident, text
     assert final_digits(text) == digits, text
+
+
+def test_thousand_separators() -> None:
+    assert final_quantity("बालाजी का ट्रक आया है 7,500 ईंट, चालान नंबर 9045") == Decimal(7500)
+    assert final_quantity("1,00,000 rupaye") == Decimal(100000)
+    assert final_digits("बालाजी का ट्रक आया है 7,500 ईंट, चालान नंबर 9045") == "9045"

@@ -39,7 +39,7 @@ from app.domain.models import (
     Vendor,
     Worker,
 )
-from app.domain.numbers import digits_readback, digits_spaced, final_digits, final_quantity
+from app.domain.numbers import digits_readback, digits_spaced, final_digits, quantity_with_confidence
 from app.domain.rules import (
     ChallanView,
     ExceptionType,
@@ -298,9 +298,11 @@ async def match_delivery(
 
 def _check_confirmation(confirmation_text: str | None, user_transcript: str | None, tapped: bool,
                         policy: Policy) -> None:
+    """Improvement A. The USER's own words (server-side transcript) must be a clear yes; the model's
+    confirmation_text must not contain a negation. Without a transcript (text tests), the model text must be a yes."""
     if tapped:
         return
-    if not is_affirmative(confirmation_text):
+    if confirmation_text and not is_affirmative(confirmation_text) and _has_negation(confirmation_text):
         raise CommitRejected("not_affirmative", "I need a clear yes before saving.",
                              "Save karne se pehle saaf 'haan' chahiye.", "Save panna 'aamaa' sollunga.")
     if policy.require_voice_transcript:
@@ -312,6 +314,15 @@ def _check_confirmation(confirmation_text: str | None, user_transcript: str | No
             raise CommitRejected("transcript_not_affirmative", "Your words were not a clear yes. Not saved.",
                                  "Aapne saaf haan nahi bola. Entry save nahi hui.",
                                  "Neenga theliva aamaa sollala. Save aagala.")
+    elif not is_affirmative(confirmation_text):
+        raise CommitRejected("not_affirmative", "I need a clear yes before saving.",
+                             "Save karne se pehle saaf 'haan' chahiye.", "Save panna 'aamaa' sollunga.")
+
+
+def _has_negation(text: str) -> bool:
+    from app.domain.rules import _NEGATE
+
+    return any(w.strip(".,!?।") in _NEGATE for w in text.lower().split())
 
 
 def _check_no_conflicting_numbers(user_transcript: str | None, d: Delivery, tapped: bool) -> None:
@@ -323,9 +334,10 @@ def _check_no_conflicting_numbers(user_transcript: str | None, d: Delivery, tapp
         raise CommitRejected("conflicting_challan", f"You said challan {digits}, the entry has {d.challan_no}. Not saved.",
                              f"Aapne challan {digits} bola, entry mein {d.challan_no} hai. Save nahi kiya.",
                              f"Neenga challan {digits} sonneenga, entry-la {d.challan_no}. Save pannala.")
-    q = final_quantity(user_transcript)
-    if q is not None and q >= 2 and q not in (Decimal(d.qty_accepted), Decimal(d.qty_spoken)) \
-            and not (d.readback or {}).get("qty_as_spoken", "").startswith(f"{q.normalize():f} "):
+    q, confident = quantity_with_confidence(user_transcript)  # "kar do" is a verb, not 2: only unit-tagged counts
+    spoken = str((d.readback or {}).get("qty_as_spoken") or "")
+    if confident and q is not None and q not in (Decimal(d.qty_accepted), Decimal(d.qty_spoken)) \
+            and not spoken.startswith(f"{q.normalize():f} "):
         raise CommitRejected("conflicting_qty", f"You said {q}, the entry has {d.qty_accepted}. Not saved.",
                              f"Aapne {q} bola, entry mein {d.qty_accepted} hai. Save nahi kiya.",
                              f"Neenga {q} sonneenga, entry-la {d.qty_accepted}. Save pannala.")

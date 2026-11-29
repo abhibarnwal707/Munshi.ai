@@ -220,6 +220,8 @@ class NumberMention:
 
 def _tokens(text: str) -> list[str]:
     text = unicodedata.normalize("NFC", text).replace("\u0964", ".").replace("\u0965", ".")
+    # thousand separators: "7,500" -> "7500", Indian grouping "1,00,000" -> "100000"
+    text = re.sub(r"(?<!\d)(\d{1,3})((?:,\d{2})*,\d{3})(?!\d)", lambda m: m.group(1) + m.group(2).replace(",", ""), text)
     # split "380bag" -> "380 bag", keep Indic combining marks attached
     return [t for t in _TOKEN_RE.findall(text)]
 
