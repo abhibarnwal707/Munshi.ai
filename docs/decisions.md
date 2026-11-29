@@ -8,5 +8,28 @@
 - Frontend served by Cloud Run same-origin (instead of Firebase Hosting, which can't proxy WebSockets).
 - Cut/deferred: FCM push (COULD), Cloud Workflows escalation, Looker Studio, Vertex AI Search, Agent Engine / Gemini Enterprise, full offline sync.
 
-## Confirmed API details (from current docs)
-_To be filled in block 1.2._
+## 2026-11-29: Confirmed API details (block 1.2, verified against current docs and SDK source)
+
+**Models**
+- Live: `gemini-3.8-live` on Vertex. GA, released 2026-09-24. Standard PayGo location: `us-central1`; NOT `global`. 128K context. Thinking and structured output are unsupported, and affective dialog is ignored.
+- Vision/text: `gemini-3.8-flash` (GA 2026-09-02). Supports image input and structured JSON. Location: **`global`** (or `us`/`eu`), so the vision client needs its own `VISION_LOCATION=global`. `thinking_level` LOW/MEDIUM/HIGH; we use LOW for latency.
+- **Access risk:** forum reports show WebSocket close **1008** "model not found / no access" for `gemini-3.8-live` on Vertex, which may need project allowlisting (unverified; forum only). Fallback order: (1) Developer API with the same model (`GOOGLE_GENAI_USE_VERTEXAI=false` + API key), (2) `gemini-live-2.5-flash-native-audio` on Vertex, which retires 2026-12-13 and is acceptable only as an emergency for the 2026-12-02 submission.
+- ADK's `LlmAgent.DEFAULT_LIVE_MODEL` is still the 2.5 model, so always pass `LIVE_MODEL` explicitly.
+
+**Audio**: input `audio/pcm;rate=16000` (16-bit LE mono). Output 24 kHz 16-bit PCM. The docs recommend 50–100 ms chunks (100 ms = 3200 B). CLAUDE.md said 20–40 ms; **docs win**, so we use about 50 ms.
+
+**Function calling**: in google-genai, `FunctionDeclaration.behavior = types.Behavior.BLOCKING | NON_BLOCKING`. Docs: "executes sequentially by default". In ADK (google-adk 2.15.1), set `tool.behavior = types.Behavior.BLOCKING` as an attribute after constructing `FunctionTool` (there is no constructor argument). We set BLOCKING **explicitly** on every verify/write tool rather than relying on the default (CLAUDE.md said the default is NON_BLOCKING; docs say sequential; explicit is safe either way). Async-generator tools are always non-blocking, so we don't use them for writes.
+
+**Config (google-genai types)**
+- `input_audio_transcription` / `output_audio_transcription = types.AudioTranscriptionConfig(...)` (ADK enables both by default).
+- `realtime_input_config = types.RealtimeInputConfig(automatic_activity_detection=types.AutomaticActivityDetection(disabled, start_of_speech_sensitivity=START_SENSITIVITY_HIGH|LOW, end_of_speech_sensitivity=END_SENSITIVITY_HIGH|LOW, prefix_padding_ms, silence_duration_ms), activity_handling=START_OF_ACTIVITY_INTERRUPTS)`.
+- PTT: `disabled=True` plus `LiveRequestQueue.send_activity_start()` / `send_activity_end()`.
+- `session_resumption=types.SessionResumptionConfig(transparent=True)` (ADK auto-reconnects up to 5 times). `context_window_compression=types.ContextWindowCompressionConfig(trigger_tokens=..., sliding_window=types.SlidingWindow(target_tokens=...))`, which removes the 15-min audio session cap. One WebSocket lasts about 10 min, with GoAway 60 s before the end.
+- Voice: `speech_config=types.SpeechConfig(voice_config=...prebuilt_voice_config(voice_name="Kore"...), language_code=...)`. hi-IN, ta-IN and en-IN are supported. 3.8 Live switches language on its own, so we **don't pin language_code** (we need code-switching) and steer it via the system instruction.
+- Mid-session instruction changes go through `send_context_update`; don't send `system`-role content.
+
+**ADK**: `google-adk` 2.15.1 (2026-11-25). `Runner.run_live(*, user_id, session_id, live_request_queue, run_config)`. `LiveRequestQueue.send_realtime(blob) / send_content(content) / send_activity_start() / send_activity_end() / close()`. Always `close()` in `finally` to avoid stranded quota. Event fields: `interrupted`, `turn_complete`, `partial`, `input_transcription`, `output_transcription`, `usage_metadata`, audio in `content.parts[].inline_data`. `RunConfig.response_modalities=["AUDIO"]`. Env: `GOOGLE_GENAI_USE_ENTERPRISE=TRUE` is the new flag; `GOOGLE_GENAI_USE_VERTEXAI` still works.
+
+**Sample/doc moves**: `bidi-demo` was removed from adk-samples on 2026-07-23 (repo now `google/adk-recipes`). We follow its structure from commit `9bf35ee`: upstream/downstream tasks under `asyncio.gather`, binary WebSocket frames for audio, JSON for text/image, and AudioWorklets `pcm-recorder-processor` / `pcm-player-processor` with an `endOfAudio` flush on interrupt. The ADK streaming docs moved to `adk.dev/live/...`.
+
+**Cloud Run WebSockets**: timeout up to 60 min (set to max), affinity is best-effort (the client must reconnect), keep end-to-end HTTP/2 off, and an open WebSocket keeps the instance billed.
