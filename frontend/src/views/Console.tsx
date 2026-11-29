@@ -144,7 +144,7 @@ export default function Console() {
                   fill={v < 1000 ? '#138a4a' : v <= 1500 ? '#b7791f' : '#c0262d'} />
               ))}
             </svg>
-            <div className="text-xs text-muted">Dashed line = 1 s target. Tokens this session: {tokens.prompt.toLocaleString()} in / {tokens.response.toLocaleString()} out.</div>
+            <div className="text-xs text-muted">Dashed line = 1 s target. Includes the deliberate {health?.vad_silence_ms ?? '—'} ms end-of-sentence pause (VAD). Tokens this session: {tokens.prompt.toLocaleString()} in / {tokens.response.toLocaleString()} out.</div>
           </div>
           <div className="rounded-2xl bg-card p-4 shadow-sm">
             <div className="mb-2 text-sm font-semibold">Goods receipts (GRN)</div>

@@ -29,7 +29,8 @@ async def health() -> dict[str, Any]:
     s = get_settings()
     async with session_factory()() as db:
         n = (await db.execute(select(func.count(Site.id)))).scalar_one()
-    return {"ok": True, "sites": n, "live_model": s.live_model, "vision_model": s.vision_model}
+    return {"ok": True, "sites": n, "live_model": s.live_model, "vision_model": s.vision_model,
+            "vad_silence_ms": s.vad_silence_duration_ms, "vad_end_sensitivity": s.vad_end_sensitivity}
 
 
 @router.get("/sites")

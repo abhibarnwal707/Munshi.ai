@@ -270,9 +270,9 @@ def rule_item_mismatch(inp: RuleInput) -> RuleResult | None:
 def rule_no_open_po(inp: RuleInput) -> RuleResult | None:
     if inp.po_line is None or inp.po_line.open_qty <= 0:
         return _fail(ExceptionType.NO_OPEN_PO, NextAction.ESCALATE,
-                     "No open PO for this vendor and item. Needs the PM.",
-                     "Is vendor aur item ka koi open PO nahi hai. PM ko bhejna padega.",
-                     "Indha vendor-ku open PO illa. PM-kitta anuppanum.")
+                     "No open P.O. for this vendor and item. Needs the P.M.",
+                     "Is vendor aur item ka koi open P.O. nahi hai. P.M. ko bhejna padega.",
+                     "Indha vendor-ku open P.O. illa. P.M.-kitta anuppanum.")
     return None
 
 
@@ -284,9 +284,9 @@ def rule_excess(inp: RuleInput) -> RuleResult | None:
     if inp.qty > limit:
         excess = inp.qty - po.open_qty
         return _fail(ExceptionType.EXCESS, NextAction.ESCALATE,
-                     f"{_q(inp.qty)} {inp.uom} exceeds the open PO quantity {_q(po.open_qty)} by {_q(excess)}.",
-                     f"PO mein sirf {_q(po.open_qty)} {inp.uom} baaki hai, {_q(excess)} zyada aaya.",
-                     f"PO-la {_q(po.open_qty)} {inp.uom} thaan baaki, {_q(excess)} adhigam.",
+                     f"{_q(inp.qty)} {inp.uom} exceeds the open P.O. quantity {_q(po.open_qty)} by {_q(excess)}.",
+                     f"P.O. mein sirf {_q(po.open_qty)} {inp.uom} baaki hai, {_q(excess)} zyada aaya.",
+                     f"P.O.-la {_q(po.open_qty)} {inp.uom} thaan baaki, {_q(excess)} adhigam.",
                      open_qty=_num(po.open_qty), excess=_num(excess))
     return None
 
@@ -310,14 +310,14 @@ def rule_shortage(inp: RuleInput) -> tuple[RuleResult | None, Decimal, Decimal]:
     rate = inp.challan.rate if inp.challan and inp.challan.rate else inp.po_line.rate
     value = (short * rate).quantize(Decimal("0.01"))
     auto = value <= inp.shortage_auto_accept_inr
-    src_hi = "challan" if src == "challan" else "PO"
+    src_hi = "challan" if src == "challan" else "P.O."
     res = _fail(ExceptionType.SHORTAGE, NextAction.PROCEED if auto else NextAction.POST_WITH_APPROVAL,
                 f"{_q(short)} {inp.uom} short ({src}: {_q(ref)}, received {_q(inp.qty)}), worth ₹{_q(value)}."
                 + (" Auto-accepted under the approval limit." if auto else " Sent to PM for approval."),
                 f"{src_hi} mein {_q(ref)} tha, {_q(inp.qty)} aaya, {_q(short)} {inp.uom} short."
-                + (" Limit ke andar hai, note kar liya." if auto else " PM ko approval ke liye bhejenge."),
+                + (" Limit ke andar hai, note kar liya." if auto else " P.M. ko approval ke liye bhejenge."),
                 f"{src_hi}-la {_q(ref)}, vandhadhu {_q(inp.qty)}, {_q(short)} {inp.uom} kammi."
-                + (" Limit-kulla irukku, note pannitten." if auto else " PM approval-ku anuppuren."),
+                + (" Limit-kulla irukku, note pannitten." if auto else " P.M. approval-ku anuppuren."),
                 sev="info" if auto else "warn",
                 reference=src, reference_qty=_num(ref), received=_num(inp.qty), short_qty=_num(short),
                 value_inr=_num(value), auto_accepted=auto)
@@ -330,8 +330,8 @@ def rule_over_rate(inp: RuleInput) -> RuleResult | None:
         return None
     return _fail(ExceptionType.OVER_RATE, NextAction.POST_WITH_APPROVAL,
                  f"Challan rate ₹{_q(rate)} is above the contract rate ₹{_q(inp.max_rate)}.",
-                 f"Challan ka rate ₹{_q(rate)} hai, contract ₹{_q(inp.max_rate)} ka hai. PM approve karenge.",
-                 f"Challan rate ₹{_q(rate)}, contract ₹{_q(inp.max_rate)}. PM approve pannanum.",
+                 f"Challan ka rate ₹{_q(rate)} hai, contract ₹{_q(inp.max_rate)} ka hai. P.M. approve karenge.",
+                 f"Challan rate ₹{_q(rate)}, contract ₹{_q(inp.max_rate)}. P.M. approve pannanum.",
                  challan_rate=_num(rate), max_rate=_num(inp.max_rate))
 
 
