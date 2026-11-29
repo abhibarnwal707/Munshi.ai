@@ -1,0 +1,263 @@
+"""ADK function tools: thin wrappers over the domain layer. Every call is timed and published to the action log.
+
+All verify/write tools are declared BLOCKING so the model cannot speak "ho gaya" before the result arrives.
+Tools are closures over the connection's SessionState (session id, site, transcripts, last photo).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import functools
+import json
+import logging
+import time
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from google.adk.tools import FunctionTool
+from google.genai import types
+
+from app.agent.state import SessionState
+from app.config import get_settings
+from app.db.base import session_factory
+from app.domain import ledger
+from app.domain.ledger import Policy
+from app.services import approvals, photos, vision
+from app.services.events import bus
+
+log = logging.getLogger("munshi.tools")
+
+ToolFn = Callable[..., Awaitable[dict[str, Any]]]
+
+
+def policy() -> Policy:
+    s = get_settings()
+    return Policy(undo_window_seconds=s.undo_window_seconds, draft_stale_seconds=s.draft_stale_seconds,
+                  shortage_auto_accept_inr=s.shortage_auto_accept_inr,
+                  require_voice_transcript=s.require_voice_transcript)
+
+
+def _short(v: Any, n: int = 400) -> Any:
+    txt = json.dumps(v, ensure_ascii=False, default=str)
+    return v if len(txt) <= n else txt[:n] + "…"
+
+
+def logged(st: SessionState, blocking: bool = True) -> Callable[[ToolFn], FunctionTool]:
+    def deco(fn: ToolFn) -> FunctionTool:
+        @functools.wraps(fn)
+        async def wrapper(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            t0 = time.perf_counter()
+            call = bus.publish("tool_call", session_id=st.session_id, site=st.site_code, turn_id=st.turn_id,
+                               name=fn.__name__, args=kwargs)
+            try:
+                res = await fn(*args, **kwargs)
+            except Exception as e:  # tool errors become spoken, recoverable errors
+                log.exception("tool %s failed", fn.__name__)
+                res = {"ok": False, "code": "tool_error", "error": f"{type(e).__name__}: {e}",
+                       "message_hi": "Thodi dikkat aayi, ek baar phir boliye.",
+                       "message_ta": "Konjam problem, thirumba sollunga.", "message_en": "Something went wrong, please repeat."}
+            ms = round((time.perf_counter() - t0) * 1000)
+            bus.publish("tool_result", session_id=st.session_id, site=st.site_code, turn_id=st.turn_id,
+                        name=fn.__name__, call_id=call["id"], latency_ms=ms, ok=res.get("ok", True),
+                        next_action=res.get("next_action"), result=_short(res, 1200))
+            st.outbox.put_nowait({"type": "tool", "name": fn.__name__, "latency_ms": ms, "result": res})
+            return res
+
+        t = FunctionTool(wrapper)
+        t.behavior = types.Behavior.BLOCKING if blocking else types.Behavior.NON_BLOCKING
+        return t
+
+    return deco
+
+
+def _substeps(st: SessionState, r: dict[str, Any]) -> None:
+    """Improvement C: show the deck's step names in the action log."""
+    exc = {e["type"]: e for e in r.get("exceptions", [])}
+    rb = r.get("readback", {})
+    steps = [
+        ("lookup_vendor", not ({"UNKNOWN_VENDOR", "UNKNOWN_ITEM"} & exc.keys()),
+         f'{rb.get("vendor") or "?"} · {rb.get("item") or "?"}'),
+        ("match_po", "NO_OPEN_PO" not in exc and "EXCESS" not in exc,
+         f'{rb.get("po_no") or "no open PO"} · open {rb.get("po_open_qty")} {rb.get("uom")}'),
+        ("check_duplicate", "DUPLICATE_CHALLAN" not in exc, f'challan {rb.get("challan_no")}'),
+        ("check_rate_policy", "OVER_RATE" not in exc, exc.get("OVER_RATE", {}).get("message_en", "within contract")),
+    ]
+    for name, ok, detail in steps:
+        bus.publish("substep", session_id=st.session_id, site=st.site_code, name=name, ok=ok, detail=detail)
+    for t in ("SHORTAGE", "LOW_CONFIDENCE_FIELD", "TRUCK_MISMATCH", "ITEM_MISMATCH"):
+        if t in exc:
+            bus.publish("rule", session_id=st.session_id, site=st.site_code, type=t, ok=False,
+                        severity=exc[t]["severity"], detail=exc[t]["message_en"])
+
+
+async def _wait_for_user_words(st: SessionState, timeout: float = 0.8) -> str:
+    """Input transcription can lag the tool call by a few hundred ms; wait briefly for the user's words."""
+    if st.user_buffer:
+        return st.current_user_text()
+    st.user_heard.clear()
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(st.user_heard.wait(), timeout)
+    return st.current_user_text()
+
+
+def build_tools(st: SessionState) -> list[FunctionTool]:
+    sf = session_factory()
+
+    @logged(st)
+    async def read_challan(photo_id: str = "") -> dict[str, Any]:
+        """Read the delivery challan photo the supervisor just sent (vendor, challan number, truck number, items,
+        quantities, rates). Call this right after a photo is uploaded, before match_delivery. Leave photo_id empty to
+        use the latest photo."""
+        pid = photo_id or (st.photos[-1] if st.photos else "")
+        if not pid:
+            return {"ok": False, "code": "no_photo", "message_hi": "Pehle challan ki photo bhejiye.",
+                    "message_ta": "Challan photo anuppunga.", "message_en": "Please send the challan photo first."}
+        img, mime = await photos.load_photo(pid)
+        r = await vision.read_challan(img, mime)
+        if not r.get("legible", True):  # F6
+            return {"ok": False, "code": "photo_unclear", "problem": r.get("problem"),
+                    "message_hi": "Photo saaf nahi hai, challan ki dobara photo lijiye.",
+                    "message_ta": "Photo theliva illa, thirumba edunga.", "message_en": "Photo unclear, please retake."}
+        st.last_challan, st.last_challan_photo = r, pid
+        if r.get("truck_no") and not st.last_truck:
+            pass
+        return {"ok": True, "photo_id": pid, **r}
+
+    @logged(st)
+    async def read_truck_plate(photo_id: str = "") -> dict[str, Any]:
+        """Read the truck's number plate from a photo of the truck, to cross-check with the challan."""
+        pid = photo_id or (st.photos[-1] if st.photos else "")
+        if not pid:
+            return {"ok": False, "code": "no_photo"}
+        img, mime = await photos.load_photo(pid)
+        r = await vision.read_plate(img, mime)
+        if r.get("legible") and r.get("truck_no"):
+            st.last_truck = r["truck_no"]
+        return {"ok": True, **r}
+
+    @logged(st)
+    async def match_delivery(vendor: str, qty: float, uom: str, challan_no: str, item: str = "",
+                             confidence: float = 1.0, qty_confirmed: bool = False,
+                             challan_confirmed: bool = False) -> dict[str, Any]:
+        """Verify a material delivery against the open purchase order and site rules (3-way match: spoken qty x
+        challan photo x PO; duplicate challan; rate contract; truck). Use the LAST value the user stated after any
+        correction. uom as spoken (bag, kg, ton, cft, brass, unit, nos). challan_no digits only. confidence: your
+        confidence 0..1 that you heard the numbers right. Set qty_confirmed / challan_confirmed true only after the
+        user repeated that value digit by digit. Returns next_action (PROCEED | POST_WITH_APPROVAL | CLARIFY |
+        ESCALATE | BLOCK), readback fields, draft_id when postable."""
+        async with sf() as db:
+            r = await ledger.match_delivery(
+                db, site_id=st.site_id, session_id=st.session_id, created_by=st.created_by, vendor=vendor,
+                item=item or None, qty=qty, uom=uom, challan_no=challan_no,
+                transcript=" ".join(st.entry_transcript) or None, model_confidence=confidence,
+                challan=st.last_challan, truck_no_photo=st.last_truck, photo_id=st.last_challan_photo,
+                qty_confirmed=qty_confirmed, challan_confirmed=challan_confirmed, policy=policy())
+        _substeps(st, r)
+        if r.get("draft_id"):
+            st.outbox.put_nowait({"type": "draft", "draft_id": r["draft_id"], "readback": r["readback"],
+                                  "next_action": r["next_action"], "exceptions": r.get("exceptions", [])})
+        return r
+
+    @logged(st)
+    async def commit_entry(draft_id: str, confirmation_text: str) -> dict[str, Any]:
+        """Post a draft (delivery D-.., attendance A-.., expense E-..) AFTER you read it back and the user said yes.
+        confirmation_text = the user's exact words of confirmation."""
+        user_words = await _wait_for_user_words(st)
+        async with sf() as db:
+            r = await ledger.commit_entry(db, draft_id=draft_id, session_id=st.session_id,
+                                          confirmation_text=confirmation_text, user_transcript=user_words or None,
+                                          geo=st.geo, policy=policy())
+        bus.publish("commit", session_id=st.session_id, site=st.site_code, draft_id=draft_id, ok=r.get("ok"),
+                    code=r.get("code"), user_words=user_words, model_words=confirmation_text)
+        if r.get("ok") and r.get("grn_no"):
+            st.last_delivery_id = r["delivery_id"]
+            bus.publish("substep", session_id=st.session_id, site=st.site_code, name="create_grn", ok=True,
+                        detail=f'GRN {r["grn_no"]}')
+            bus.publish("substep", session_id=st.session_id, site=st.site_code, name="update_inventory", ok=True,
+                        detail="inventory + ledger posted")
+            if r["pending_exceptions"]:
+                st.pending_approvals.add(r["delivery_id"])
+                bus.publish("substep", session_id=st.session_id, site=st.site_code, name="request_approval",
+                            ok=True, detail=", ".join(r["pending_exceptions"]))
+                await approvals.request(r["delivery_id"], st.site_code, st.session_id)
+            bus.publish("ledger_changed", site=st.site_code)
+            st.reset_entry()
+            st.outbox.put_nowait({"type": "posted", **r})
+        elif r.get("ok"):
+            bus.publish("ledger_changed", site=st.site_code)
+            st.outbox.put_nowait({"type": "posted", **r})
+            st.reset_entry()
+        return r
+
+    @logged(st)
+    async def cancel_entry() -> dict[str, Any]:
+        """Discard the current unposted draft when the user says cancel / chhodo / venaam."""
+        async with sf() as db:
+            n = await ledger.discard_draft(db, session_id=st.session_id)
+        st.reset_entry()
+        st.outbox.put_nowait({"type": "cleared"})
+        return {"ok": True, "discarded": n}
+
+    @logged(st)
+    async def undo_last() -> dict[str, Any]:
+        """Reverse the supervisor's last posted delivery if it is less than 2 minutes old (compensating entries)."""
+        async with sf() as db:
+            r = await ledger.undo_last(db, site_id=st.site_id, created_by=st.created_by, policy=policy())
+        if r.get("ok"):
+            bus.publish("ledger_changed", site=st.site_code)
+            st.outbox.put_nowait({"type": "reversed", **r})
+        return r
+
+    @logged(st)
+    async def check_approval(grn_no: int = 0) -> dict[str, Any]:
+        """Check the PM's decision on the last entry that needed approval (or a given GRN number)."""
+        async with sf() as db:
+            did = st.last_delivery_id
+            if grn_no:
+                from sqlalchemy import select
+
+                from app.domain.models import Delivery
+
+                d = (await db.execute(select(Delivery).where(Delivery.grn_no == grn_no))).scalar_one_or_none()
+                did = d.id if d else None
+            if not did:
+                return {"ok": False, "code": "nothing_pending"}
+            return await ledger.check_approval(db, delivery_id=did)
+
+    @logged(st)
+    async def mark_attendance(total: int, masons: int = 0, mistri: int = 0, helpers: int = 0,
+                              absent_names: list[str] | None = None) -> dict[str, Any]:
+        """Record today's labour attendance: total workers present, counts by role, and names of absent workers
+        (e.g. 'Murugan leave'). Then read back and get a yes before commit_entry."""
+        roles = {k: v for k, v in (("mason", masons), ("mistri", mistri), ("helper", helpers)) if v}
+        async with sf() as db:
+            r = await ledger.prepare_attendance(db, site_id=st.site_id, session_id=st.session_id,
+                                                created_by=st.created_by, total=total, role_counts=roles,
+                                                absent_names=absent_names or [])
+        if r.get("draft_id"):
+            st.outbox.put_nowait({"type": "draft", "draft_id": r["draft_id"], "readback": r["readback"],
+                                  "next_action": r["next_action"], "kind": "attendance"})
+        return r
+
+    @logged(st)
+    async def log_expense(amount: float, category: str, note: str = "") -> dict[str, Any]:
+        """Record petty cash spent (amount in rupees; category like food, tea, transport, tools, repairs).
+        Then read back and get a yes before commit_entry."""
+        async with sf() as db:
+            r = await ledger.prepare_expense(db, site_id=st.site_id, session_id=st.session_id,
+                                             created_by=st.created_by, amount=amount, category=category, note=note,
+                                             photo_id=st.photos[-1] if st.photos else None)
+        if r.get("draft_id"):
+            st.outbox.put_nowait({"type": "draft", "draft_id": r["draft_id"], "readback": r["readback"],
+                                  "next_action": r["next_action"], "kind": "expense"})
+        return r
+
+    @logged(st)
+    async def today_summary() -> dict[str, Any]:
+        """Today's deliveries, pending PM approvals, attendance and petty cash for this site ('aaj kya kya aaya?')."""
+        async with sf() as db:
+            return {"ok": True, **(await ledger.today_summary(db, st.site_id))}
+
+    return [read_challan, read_truck_plate, match_delivery, commit_entry, cancel_entry, undo_last, check_approval,
+            mark_attendance, log_expense, today_summary]

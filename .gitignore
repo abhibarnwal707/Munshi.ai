@@ -35,3 +35,7 @@ eval/noise/raw/
 .DS_Store
 .idea/
 .vscode/
+
+# local photo store
+backend/media/
+media/

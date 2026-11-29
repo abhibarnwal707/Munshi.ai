@@ -31,3 +31,11 @@ Evidence log per block of `plan.md` §6.
 - Smart touches: the item is inferred or disambiguated from the vendor's open PO ("Ambuja ka 380 bag" → Cement OPC 53; "Tata sariya" → asks 12 mm or 16 mm), and units convert (1.5 ton → 1500 kg, 2 brass → 200 cft).
 - Evidence: **154 tests pass** (29 ledger scenarios on SQLite), domain coverage **97%**, mypy strict clean. Postgres 16 (Docker): seeded, beat-1 flow `POST_WITH_APPROVAL → GRN 1027 posted (pending SHORTAGE) → stock 3.8 days (low) → undo reversed −380`.
 - Decision: `create_all` instead of Alembic for the 3-day build (logged).
+
+### 1.6 + 2.1 + 2.2 Voice loop backend + agent tools + text scenarios ✅ (backend)
+- `/ws/live` (ADK `run_live`, BIDI, binary PCM up/down, transcripts, interrupted, turn_complete, usage), 10 BLOCKING tools with action-log sub-steps, site-context priming, callable instruction (avoids ADK `{}` templating), commit guard that waits up to 0.8 s for the user's transcript, PM decision → `[SYSTEM EVENT]` injected so Munshi speaks it, SSE `/api/events`, console state, approvals, photo upload, demo reset.
+- Evidence: `scripts/text_scenario.py` against live `gemini-3.8-live`, **5/5 pass**:
+  - beat1: "400… nahi nahi, 380 … challan 4471" → `match_delivery` POST_WITH_APPROVAL (SHORTAGE) → read-back "challan chaar chaar saat ek … 20 bag short" → "ruko, challan 4417" → re-match → "chaar chaar ek saat" → "haan, karo" → `commit_entry` GRN **1027**, PM pending, "cement sirf 3.8 din ka bacha hai".
+  - nahi → `cancel_entry`, nothing posted. duplicate 6601 → BLOCK citing GRN 1024. Tanglish attendance → A-1 posted after "Seri, podu". "Aaj kya kya aaya?" → `today_summary`.
+  - Later turns' first audio 1.3–1.5 s in text mode (includes the tool round-trip). The first turn is ~4–5 s (session warm-up).
+- Prompt TODOs: use challan_words in the reply language (one Hinglish reply used English digits); Tamil read-back should be in Tamil/Tanglish.
