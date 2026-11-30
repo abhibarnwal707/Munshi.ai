@@ -14,7 +14,7 @@ Every step is visible in a live action log with latency.
 > Build with Google Gemini (YourStory × Google Cloud × Hack2Skill), Problem Statement 2: voice-driven agentic workflow.
 
 **Live demo:** https://munshi-130520644672.us-central1.run.app (`/site` supervisor · `/pm` approvals · `/console` ops console)
-**Demo video:** TBD
+**Demo video:** coming soon (recording in progress)
 
 ---
 
@@ -99,7 +99,7 @@ From [`docs/eval-report.md`](docs/eval-report.md) and `docs/progress.md`. Number
 | Number accuracy after read-back @ 5–10 dB SNR | TBD (full run in progress) |
 | False commits | TBD |
 | Challan vision (12 photos incl. blurred/rotated) | **12/12** challan no., qty, rate, truck (`eval/vision_eval.py`) |
-| Domain tests | **168 passing**, 97% coverage on `app/domain` |
+| Backend tests | **219 passing** (domain, ledger, auth and quotas, analyst SQL guardrails), 97% coverage on `app/domain` |
 
 ## Run it
 

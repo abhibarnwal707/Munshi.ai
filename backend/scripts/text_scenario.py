@@ -16,6 +16,8 @@ from typing import Any
 
 import websockets
 
+sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parents[1]))  # for app.config
+
 SCENARIOS: dict[str, dict[str, Any]] = {
     "beat1": {"site": "PNQ-B", "turns": [
         "Ambuja ka truck aaya hai, 400 bag cement… nahi nahi, 380 bag. Challan 4 4 7 1.",
