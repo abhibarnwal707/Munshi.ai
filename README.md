@@ -23,7 +23,7 @@ Every step is visible in a live action log with latency.
 | Ask | Where |
 |---|---|
 | Live Hindi/Tamil **mid-sentence corrections** under loud construction noise | Demo beat 1 + 3; `/console` noise generator with dB meter; corrections struck through on the read-back card |
-| **Validate the >95% number-accuracy target** | [`docs/eval-report.md`](docs/eval-report.md): 130-utterance test set × 4 noise levels, streamed through the real live pipeline. Headline: **TBD (full run in progress)** |
+| **Validate the >95% number-accuracy target** | [`docs/eval-report.md`](docs/eval-report.md): 130-utterance test set × 4 noise levels, streamed through the real live pipeline. Headline: **95.8% first-pass number accuracy at 5–10 dB, 0 false commits** in 520 runs |
 | Native audio, sub-second turn-taking | Gemini Live audio-to-audio; latency chip per turn; p50/p95 on the console (measured, includes a deliberate 1 s end-of-sentence pause) |
 | Tool calling, multi-step orchestration, HITL, transaction safety | `read_challan → match_delivery → (read-back) → commit_entry → request_approval → PM decision spoken back`; all write tools **BLOCKING** |
 
@@ -96,8 +96,10 @@ From [`docs/eval-report.md`](docs/eval-report.md) and `docs/progress.md`. Number
 
 | Metric | Result |
 |---|---|
-| Number accuracy after read-back @ 5–10 dB SNR | TBD (full run in progress) |
-| False commits | TBD |
+| Number accuracy, first pass @ 5–10 dB SNR (clean / 0 dB) | **95.8%** (98.5% / 88.5%), 520 noisy runs ([`docs/eval-report.md`](docs/eval-report.md)) |
+| Entries completed correctly after read-back @ 5–10 dB (clean) | 90.0–90.8% (99.2%): **below the 95% target in noise**, mostly missed short confirmations |
+| False commits (wrong entry posted) | **0 of 520** |
+| Voice latency, end of speech → first audio | p50 2.12 s, p95 2.56 s (includes the deliberate 1 s pause) |
 | Challan vision (12 photos incl. blurred/rotated) | **12/12** challan no., qty, rate, truck (`eval/vision_eval.py`) |
 | Backend tests | **219 passing** (domain, ledger, auth and quotas, analyst SQL guardrails), 97% coverage on `app/domain` |
 
