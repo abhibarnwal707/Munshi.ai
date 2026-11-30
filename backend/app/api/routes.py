@@ -356,7 +356,6 @@ async def demo_reset(body: ResetBody, _: User = Depends(current_user)) -> dict[s
         raise HTTPException(403, "bad pin")
     from app.db import base
     from app.db.seed import seed
-
     from app.domain.models import SCHEMA_VERSION, AppMeta
 
     await base.drop_all()

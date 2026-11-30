@@ -40,6 +40,12 @@ class EventBus:
                 q.put_nowait(evt)
         if self._firestore is not None:
             asyncio.get_running_loop().create_task(self._persist(evt))
+        from app.services import analytics
+
+        analytics.publish_event(evt)  # Pub/Sub -> BigQuery (no-op unless BIGQUERY_ENABLED)
+        if kind in ("ledger_changed", "human_decision", "demo_reset"):
+            with contextlib.suppress(RuntimeError):
+                analytics.schedule_sync()
         return evt
 
     async def _persist(self, evt: dict[str, Any]) -> None:

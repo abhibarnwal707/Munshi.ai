@@ -32,6 +32,18 @@ class Settings(BaseSettings):
     firestore_enabled: bool = False
     pubsub_enabled: bool = False
     bigquery_enabled: bool = False
+    events_topic: str = "munshi-events"  # Pub/Sub -> BigQuery subscription target munshi_raw.events
+    dlp_enabled: bool = False  # Sensitive Data Protection tokenization before export (local HMAC fallback when off)
+    dlp_token_key_b64: str = ""  # dev only; prod reads Secret Manager munshi-dlp-key
+    analyst_enabled: bool = True
+    analyst_model: str = "gemini-3.8-flash"
+    analyst_location: str = "global"
+    analyst_max_bytes_billed: int = 200_000_000  # per SQL query
+    analyst_requests_per_day: int = 40  # per account
+    analyst_sa_pune: str = ""  # analyst-pnq@<project>.iam.gserviceaccount.com (impersonated, row-level filtered)
+    analyst_sa_chennai: str = ""
+    tracing_enabled: bool = False
+    analytics_admins: str = ""  # extra principals with all-site access, e.g. "user:you@example.com" (env only)
     photo_store: str = "local"  # local | gcs
     local_media_dir: str = "media"
 
