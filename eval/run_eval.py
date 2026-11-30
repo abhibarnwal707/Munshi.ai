@@ -63,7 +63,7 @@ def start_servers(n: int, base_port: int) -> list[subprocess.Popen[bytes]]:
 
 def login(port: int, email: str) -> str:
     req = urllib.request.Request(f"http://127.0.0.1:{port}/api/auth/login",
-                                 data=json.dumps({"email": email, "password": "Munshi@123"}).encode(),
+                                 data=json.dumps({"email": email, "password": os.environ.get("DEMO_PASSWORD", "")}).encode(),
                                  headers={"Content-Type": "application/json"})
     return str(json.loads(urllib.request.urlopen(req, timeout=30).read())["token"])
 

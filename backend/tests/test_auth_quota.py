@@ -90,7 +90,7 @@ async def test_signup_login_me(client: httpx.AsyncClient) -> None:
 async def test_pm_signup_needs_code(client: httpx.AsyncClient) -> None:
     assert (await _signup(client, "pm1@site.in", "pm")).status_code == 403
     assert (await _signup(client, "pm2@site.in", "pm", "wrong")).status_code == 403
-    r = await _signup(client, "pm3@site.in", "pm", "projectmanager")
+    r = await _signup(client, "pm3@site.in", "pm", "test-pm-code")
     assert r.status_code == 200 and r.json()["user"]["role"] == "pm"
 
 
@@ -104,8 +104,8 @@ async def test_validation(client: httpx.AsyncClient) -> None:
 async def test_protected_routes_and_pm_only_decisions(client: httpx.AsyncClient) -> None:
     assert (await client.get("/api/console/state")).status_code == 401
     assert (await client.get("/api/approvals")).status_code == 401
-    sup = (await client.post("/api/auth/login", json={"email": "ramesh@munshi.demo", "password": "Munshi@123"})).json()
-    pm = (await client.post("/api/auth/login", json={"email": "anita@munshi.demo", "password": "Munshi@123"})).json()
+    sup = (await client.post("/api/auth/login", json={"email": "ramesh@munshi.demo", "password": "test-demo-pw"})).json()
+    pm = (await client.post("/api/auth/login", json={"email": "anita@munshi.demo", "password": "test-demo-pw"})).json()
     hs, hp = {"Authorization": f"Bearer {sup['token']}"}, {"Authorization": f"Bearer {pm['token']}"}
     assert (await client.get("/api/console/state", headers=hs)).status_code == 200
     # create a pending approval through the domain layer
@@ -164,7 +164,7 @@ def test_relevance_number_words_alone_are_not_site_talk() -> None:
 
 
 async def test_ask_is_pm_only(client: httpx.AsyncClient) -> None:
-    sup = (await client.post("/api/auth/login", json={"email": "ramesh@munshi.demo", "password": "Munshi@123"})).json()
+    sup = (await client.post("/api/auth/login", json={"email": "ramesh@munshi.demo", "password": "test-demo-pw"})).json()
     r = await client.post("/api/ask", json={"question": "which vendor?"}, headers={"Authorization": f"Bearer {sup['token']}"})
     assert r.status_code == 403
     assert (await client.post("/api/ask", json={"question": "x"})).status_code == 401

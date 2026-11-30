@@ -63,8 +63,12 @@ SCENARIOS: dict[str, dict[str, Any]] = {
 }
 
 
-def login(ws_url: str, email: str, password: str = "Munshi@123") -> str:
+def login(ws_url: str, email: str, password: str = "") -> str:
     import urllib.request
+
+    from app.config import get_settings
+
+    password = password or get_settings().demo_password  # from backend/.env, never hardcoded
 
     base = ws_url.replace("wss://", "https://").replace("ws://", "http://").replace("/ws/live", "")
     req = urllib.request.Request(f"{base}/api/auth/login", data=json.dumps({"email": email, "password": password}).encode(),

@@ -47,7 +47,6 @@ from app.domain.models import (
 )
 
 R = random.Random(1027)
-DEMO_PASSWORD = "Munshi@123"  # demo accounts only (ramesh@munshi.demo, anita@munshi.demo, ...); fictional data
 
 SITES = {
     "PNQ-B": dict(name="Sunrise Residency – Tower B", city="Pune", address="Survey 41, Baner Road, Pune 411045",
@@ -143,7 +142,10 @@ async def seed(db: AsyncSession) -> None:
     await db.flush()
     from app.auth import hash_password
 
-    demo_hash = hash_password(DEMO_PASSWORD)
+    import secrets
+
+    # demo-account password comes from config (Secret Manager on Cloud Run); never from the repo
+    demo_hash = hash_password(get_settings().demo_password or secrets.token_urlsafe(16))
     users = {n: User(name=n, role=r, site_id=sites[s].id, language=lang, phone=ph,
                      email=f"{n.split()[0].lower()}@munshi.demo", password_hash=demo_hash)
              for n, r, s, lang, ph in USERS}

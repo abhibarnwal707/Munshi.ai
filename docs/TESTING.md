@@ -3,14 +3,13 @@
 **Live app:** https://munshi-130520644672.us-central1.run.app
 
 ## Accounts
-Log in at `/login`, or create an account with any email and password (supervisor, or project manager with the code `projectmanager`).
+Log in at `/login`, or create a supervisor account with any email and password. Creating a **project manager**
+account needs the PM signup code.
 
-| Demo account | Password | Role | Site |
-|---|---|---|---|
-| ramesh@munshi.demo / imran@munshi.demo | `Munshi@123` | supervisor | Pune Tower B |
-| senthil@munshi.demo / kavitha@munshi.demo | `Munshi@123` | supervisor | Chennai Tower C |
-| anita@munshi.demo | `Munshi@123` | project manager | Pune |
-| priya@munshi.demo | `Munshi@123` | project manager | Chennai |
+Demo accounts exist for each role: `ramesh@` / `imran@` (supervisors, Pune), `senthil@` / `kavitha@` (supervisors,
+Chennai), `anita@` (PM, Pune) and `priya@` (PM, Chennai), all `@munshi.demo`. **The demo password and the PM signup
+code are not in this repo.** They live in Secret Manager (`munshi-demo-password`, `munshi-pm-code`) and in the
+maintainer's local `backend/.env`. Ask the maintainer if you need them.
 
 | Screen | Open on | Who |
 |---|---|---|

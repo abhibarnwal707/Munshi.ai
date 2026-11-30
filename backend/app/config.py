@@ -56,7 +56,8 @@ class Settings(BaseSettings):
     # --- accounts ---
     auth_secret: str = "dev-only-change-me"  # set AUTH_SECRET on Cloud Run
     auth_token_ttl_hours: int = 72
-    pm_signup_code: str = "projectmanager"
+    pm_signup_code: str = ""  # Secret Manager munshi-pm-code; empty = PM signup disabled
+    demo_password: str = ""  # Secret Manager munshi-demo-password; empty = random (demo logins unusable)
     signups_per_ip_per_hour: int = 5
 
     # --- AI usage limits (per user unless noted) ---

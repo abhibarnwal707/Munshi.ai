@@ -114,7 +114,8 @@ async def signup(body: Signup, request: Request) -> dict[str, Any]:
         raise HTTPException(400, "Enter your name")
     if body.role not in ROLES:
         raise HTTPException(400, "Role must be supervisor or pm")
-    if body.role == "pm" and (body.pm_code or "") != get_settings().pm_signup_code:
+    code = get_settings().pm_signup_code
+    if body.role == "pm" and (not code or (body.pm_code or "") != code):
         raise HTTPException(403, "Wrong project manager code")
     if not allow_signup(request.client.host if request.client else "?"):
         raise HTTPException(429, "Too many accounts created from this network. Try again later.")
