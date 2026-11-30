@@ -85,7 +85,7 @@ async def can_start_session(user: User) -> Allowance:
 
 
 async def record(user_id: int, *, live_seconds: float = 0, tokens: int = 0, sessions: int = 0, photos: int = 0,
-                 off_topic: int = 0) -> None:
+                 off_topic: int = 0, analyst: int = 0) -> None:
     async with session_factory()() as db:
         r = await _row(db, user_id, date.today())
         r.live_seconds += int(round(live_seconds))
@@ -93,6 +93,7 @@ async def record(user_id: int, *, live_seconds: float = 0, tokens: int = 0, sess
         r.sessions += sessions
         r.photos += photos
         r.off_topic_turns += off_topic
+        r.analyst_requests += analyst
         await db.commit()
 
 
@@ -105,4 +106,16 @@ async def can_read_photo(user: User) -> Allowance:
         await db.commit()
     if r.photos >= s.quota_photos_per_day:
         return Allowance(False, "photo_limit", f"Daily limit of {s.quota_photos_per_day} photo reads reached.")
+    return Allowance(True)
+
+
+async def can_ask_analyst(user: User) -> Allowance:
+    s = get_settings()
+    if not s.quota_enabled:
+        return Allowance(True)
+    async with session_factory()() as db:
+        r = await _row(db, user.id, date.today())
+        await db.commit()
+    if r.analyst_requests >= s.analyst_requests_per_day:
+        return Allowance(False, "analyst_limit", f"Daily limit of {s.analyst_requests_per_day} questions reached.")
     return Allowance(True)

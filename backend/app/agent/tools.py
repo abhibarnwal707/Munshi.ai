@@ -75,7 +75,10 @@ def logged(st: SessionState, blocking: bool = True) -> Callable[[ToolFn], Functi
             call = bus.publish("tool_call", session_id=st.session_id, site=st.site_code, turn_id=st.turn_id,
                                name=fn.__name__, args=kwargs)
             try:
-                res = await fn(*args, **kwargs)
+                from app.services.tracing import span
+
+                with span(f"tool.{fn.__name__}", {"session_id": st.session_id, "site": st.site_code}):
+                    res = await fn(*args, **kwargs)
             except Exception as e:  # tool errors become spoken, recoverable errors
                 log.exception("tool %s failed", fn.__name__)
                 res = {"ok": False, "code": "tool_error", "error": f"{type(e).__name__}: {e}",
@@ -301,5 +304,31 @@ def build_tools(st: SessionState) -> list[FunctionTool]:
         async with sf() as db:
             return {"ok": True, **(await ledger.today_summary(db, st.site_id))}
 
+    @logged(st)
+    async def ask_analyst(question: str) -> dict[str, Any]:
+        """Hand a management / history question (e.g. "which vendor short-supplied most this month?",
+        "kaunsa material jaldi khatam hoga?") to the office analyst. It answers in a few seconds from governed
+        data; you get the answer as a [SYSTEM EVENT] and should then tell the user. Do NOT use for entries."""
+        from app.agent import analyst
+
+        async def _work() -> None:
+            try:
+                r = await analyst.ask(question, st.site_code, user=st.created_by)
+                if st.user_id:
+                    from app.services import quota
+
+                    await quota.record(st.user_id, analyst=1, tokens=r["tokens_in"] + r["tokens_out"])
+                bus.publish("analyst", site=st.site_code, session_id=st.session_id, question=question,
+                            latency_ms=r["latency_ms"], tokens=r["tokens_in"] + r["tokens_out"], via="voice")
+                st.say_system(f"The analyst answered the user's question '{question}': {r['answer']} "
+                              "Tell the user this in ONE or TWO short sentences in their language.")
+            except Exception as e:  # pragma: no cover
+                log.warning("analyst failed: %s", e)
+                st.say_system("The analyst could not answer right now. Tell the user briefly to try later.")
+
+        asyncio.get_running_loop().create_task(_work())
+        return {"ok": True, "status": "checking",
+                "say": "Tell the user in one short sentence that you are checking and will answer in a moment."}
+
     return [read_challan, read_truck_plate, match_delivery, commit_entry, cancel_entry, undo_last, check_approval,
-            mark_attendance, log_expense, today_summary]
+            mark_attendance, log_expense, today_summary, ask_analyst]

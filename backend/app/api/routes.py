@@ -155,6 +155,32 @@ async def my_usage(user: User = Depends(current_user)) -> dict[str, Any]:
     return await quota.usage_today(user)
 
 
+class Ask(BaseModel):
+    question: str
+
+
+@router.post("/ask")
+async def ask_munshi(body: Ask, user: User = Depends(require_role("pm"))) -> dict[str, Any]:
+    """Ask Munshi (analyst sub-agent): read-only, governed BigQuery answers for the PM's own site."""
+    if not get_settings().analyst_enabled:
+        raise HTTPException(503, "Analyst is disabled")
+    q = body.question.strip()
+    if not q or len(q) > 400:
+        raise HTTPException(400, "Ask a question (max 400 characters)")
+    allowed = await quota.can_ask_analyst(user)
+    if not allowed.ok:
+        raise HTTPException(429, allowed.message)
+    from app.agent import analyst
+
+    async with session_factory()() as db:
+        site = await db.get(Site, user.site_id) if user.site_id else None
+    r = await analyst.ask(q, site.code if site else "PNQ-B", user=f"u{user.id}")
+    await quota.record(user.id, analyst=1, tokens=r["tokens_in"] + r["tokens_out"])
+    bus.publish("analyst", site=site.code if site else None, question=q, latency_ms=r["latency_ms"],
+                tokens=r["tokens_in"] + r["tokens_out"], sql_count=len(r["sql"]))
+    return r
+
+
 @router.get("/users")
 async def users(role: str | None = None, site: str | None = None,
                 _: User = Depends(current_user)) -> list[dict[str, Any]]:

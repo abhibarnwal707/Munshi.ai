@@ -55,6 +55,9 @@ SCENARIOS: dict[str, dict[str, Any]] = {
         "What is earth and how far is it from the sun?",
         "Ek joke sunao cricket ke baare mein.",
     ], "expect_tools": [], "expect_posted": False, "expect_ended": "off_topic"},
+    "analyst": {"site": "PNQ-B", "turns": [
+        "Pichhle 30 din mein sabse zyada shortage kis vendor ne kiya?",
+    ], "expect_tools": ["ask_analyst"], "expect_posted": False, "wait_followup": True},
     "summary": {"site": "PNQ-B", "turns": ["Aaj kya kya aaya?"], "expect_tools": ["today_summary"],
                 "expect_posted": False},
 }
@@ -135,6 +138,21 @@ async def run(url: str, name: str) -> bool:
             print(f"  MUNSHI ({fa}): {''.join(agent_text)}")
             if ended:
                 break
+        if sc.get("wait_followup"):  # the analyst answers asynchronously: wait for Munshi's follow-up turn
+            follow: list[str] = []
+            try:
+                while True:
+                    m = await asyncio.wait_for(ws.recv(), timeout=40)
+                    if isinstance(m, bytes):
+                        continue
+                    mm = json.loads(m)
+                    if mm["type"] == "transcript" and mm["role"] == "agent" and not mm.get("partial"):
+                        follow.append(mm["text"])
+                    if mm["type"] == "turn_complete" and follow:
+                        break
+            except (TimeoutError, websockets.ConnectionClosed):
+                pass
+            print(f"  MUNSHI (follow-up): {''.join(follow)}")
         if "expect_ended" in sc and not ended:  # the watchdog checks once a second: give it a moment
             try:
                 while True:

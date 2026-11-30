@@ -11,3 +11,6 @@ live:            # gemini-3.8-live, per 1M tokens
 vision:          # gemini-3.8-flash challan read, per call (approx.)
   per_call_usd: 0.002
 infra_per_entry_usd: 0.005   # Cloud Run + Cloud SQL + logs, deck assumption
+analyst:         # gemini-3.8-flash (Ask Munshi), per 1M tokens: UNVERIFIED placeholder, check the pricing page
+  input_per_1m_usd: 0.30
+  output_per_1m_usd: 2.50

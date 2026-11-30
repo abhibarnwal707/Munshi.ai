@@ -75,7 +75,7 @@ def pricing() -> dict[str, Any]:
         m = _re.search(rf"{key}:\s*([0-9.]+)", txt)
         return float(m.group(1)) if m else 0.0
     return {"in": val("input_per_1m_usd"), "out": val("output_per_1m_usd"), "vision": val("per_call_usd"),
-            "infra": val("infra_per_entry_usd"), "inr": val("usd_to_inr"), "verified": "verified: true" in txt}
+            "infra": val("infra_per_entry_usd"), "inr": val("usd_to_inr"), "verified": bool(_re.search(r"(?m)^verified:\s*true", txt))}
 
 
 def cost_per_entry(rows: list[dict[str, Any]]) -> dict[str, Any] | None:

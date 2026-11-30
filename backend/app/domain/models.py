@@ -29,7 +29,7 @@ QTY = Numeric(14, 3)
 MONEY = Numeric(14, 2)
 
 
-SCHEMA_VERSION = "3-accounts"  # bump when tables change: the demo DB is rebuilt + reseeded on startup
+SCHEMA_VERSION = "4-analyst"  # bump when tables change: the demo DB is rebuilt + reseeded on startup
 
 
 class Base(DeclarativeBase):
@@ -73,6 +73,7 @@ class UsageDaily(Base):
     sessions: Mapped[int] = mapped_column(Integer, default=0)
     photos: Mapped[int] = mapped_column(Integer, default=0)
     off_topic_turns: Mapped[int] = mapped_column(Integer, default=0)
+    analyst_requests: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class Worker(Base):

@@ -13,7 +13,10 @@ const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString([], { 
 
 export default function PM() {
   const me = getSession()!.user
-  const [tab, setTab] = useState<'pending' | 'history'>('pending')
+  const [tab, setTab] = useState<'pending' | 'history' | 'ask'>('pending')
+  const [q, setQ] = useState('')
+  const [chat, setChat] = useState<{ q: string; a?: any; err?: string }[]>([])
+  const [asking, setAsking] = useState(false)
   const [items, setItems] = useState<Ap[]>([])
   const [notes, setNotes] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState<number | null>(null)
@@ -60,10 +63,10 @@ export default function PM() {
           <button className="text-xs text-white/70" onClick={logout}>log out</button>
         </div>
         <div className="mt-3 flex">
-          {(['pending', 'history'] as const).map((t) => (
+          {(['pending', 'history', 'ask'] as const).map((t) => (
             <button key={t} onClick={() => setTab(t)}
               className={`flex-1 border-b-4 pb-2 text-sm font-bold ${tab === t ? 'border-saffron text-white' : 'border-transparent text-white/50'}`}>
-              {t === 'pending' ? `Pending (${pending.length})` : `History (${decided.length})`}
+              {t === 'pending' ? `Pending (${pending.length})` : t === 'history' ? `History (${decided.length})` : '✨ Ask Munshi'}
             </button>
           ))}
         </div>
@@ -128,6 +131,50 @@ export default function PM() {
               <div className="text-xs text-muted">requested by {a.approval.requested_by} · {when(a.approval.requested_at)}</div>
             </div>
           ))}
+        </div>
+      )}
+      {tab === 'ask' && (
+        <div className="space-y-3 p-3">
+          <div className="rounded-xl bg-card p-3 text-sm text-muted">
+            Ask about your site's data. Answers come from governed, de-identified BigQuery data through a read-only
+            analyst agent that can only see <b>{me.site === 'MAA-C' ? 'Chennai' : 'Pune'}</b>.
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {['Which vendor short-supplied most in the last 30 days?', 'Kaun sa material sabse jaldi khatam hoga?',
+              'Is mahine kitne approvals reject hue?', 'How much cement did we receive this week?'].map((ex) => (
+              <button key={ex} onClick={() => setQ(ex)} className="rounded-full border border-line bg-card px-3 py-1 text-xs">{ex}</button>
+            ))}
+          </div>
+          {chat.map((c, i) => (
+            <div key={i} className="space-y-2">
+              <div className="ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-paper px-4 py-2 text-[15px] shadow-sm">{c.q}</div>
+              {c.a && (
+                <div className="max-w-[92%] rounded-2xl rounded-bl-md bg-ink px-4 py-3 text-[15px] text-white">
+                  <div>{c.a.answer}</div>
+                  <div className="mt-2 text-[11px] text-white/50">
+                    {(c.a.latency_ms / 1000).toFixed(1)} s · {c.a.tokens_in + c.a.tokens_out} tokens · {c.a.sql.length} quer{c.a.sql.length === 1 ? 'y' : 'ies'}
+                    {c.a.sql.length > 0 && <details className="mt-1"><summary className="cursor-pointer">SQL</summary><pre className="mt-1 whitespace-pre-wrap text-[10px] text-white/70">{c.a.sql.join('\n\n')}</pre></details>}
+                  </div>
+                </div>
+              )}
+              {c.err && <div className="rounded-lg bg-bad/10 px-3 py-2 text-sm text-bad">{c.err}</div>}
+              {!c.a && !c.err && <div className="text-sm text-muted">Checking the data…</div>}
+            </div>
+          ))}
+          <form className="sticky bottom-2 flex gap-2" onSubmit={async (e) => {
+            e.preventDefault(); if (!q.trim() || asking) return
+            const question = q.trim(); setQ(''); setAsking(true)
+            setChat((c) => [...c, { q: question }])
+            try {
+              const a = await api('/api/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question }) })
+              setChat((c) => c.map((x, j) => (j === c.length - 1 ? { ...x, a } : x)))
+            } catch (ex) {
+              setChat((c) => c.map((x, j) => (j === c.length - 1 ? { ...x, err: (ex as Error).message } : x)))
+            } finally { setAsking(false) }
+          }}>
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask in Hindi or English…" className="flex-1 rounded-xl border border-line bg-card px-4 py-3" />
+            <button disabled={asking || !q.trim()} className="rounded-xl bg-ink px-5 font-bold text-white disabled:opacity-40">Ask</button>
+          </form>
         </div>
       )}
       {zoom && <div className="fixed inset-0 z-50 grid place-items-center bg-black/90 p-2" onClick={() => setZoom(null)}><img src={`/api/photos/${zoom}`} className="max-h-full max-w-full" /></div>}

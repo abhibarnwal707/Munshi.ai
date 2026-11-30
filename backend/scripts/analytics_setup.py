@@ -126,7 +126,7 @@ def main() -> None:
     txt = (Path(__file__).resolve().parents[2] / "config" / "pricing.yaml").read_text()
     num = lambda k: float(re.search(rf"{k}:\s*([0-9.]+)", txt).group(1))  # noqa: E731
     blended = (num("input_per_1m_usd") * 0.9 + num("output_per_1m_usd") * 0.1)
-    verified = "verified: true" in txt
+    verified = bool(re.search(r"(?m)^verified:\s*true", txt))
     bq.query(f"""CREATE OR REPLACE TABLE `{p}.{CURATED}.pricing`
       OPTIONS(description='Price table for cost-per-transaction (from config/pricing.yaml)') AS
       SELECT {blended} AS blended_per_1m_usd, {str(verified).upper()} AS verified,

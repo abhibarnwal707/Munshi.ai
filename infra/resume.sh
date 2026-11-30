@@ -6,3 +6,4 @@ gcloud sql instances patch munshi-db --activation-policy=ALWAYS --quiet
 gcloud run services update munshi --region "$REGION" --ingress=all --quiet
 gcloud run services add-iam-policy-binding munshi --region "$REGION" --member=allUsers --role=roles/run.invoker --quiet >/dev/null
 echo "Resumed: $(gcloud run services describe munshi --region "$REGION" --format='value(status.url)')"
+echo "To ship the latest code (needs the database running): bash infra/deploy.sh"

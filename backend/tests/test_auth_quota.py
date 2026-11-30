@@ -161,3 +161,10 @@ async def test_photo_quota(client: httpx.AsyncClient) -> None:
 def test_relevance_number_words_alone_are_not_site_talk() -> None:
     assert is_on_topic("Ek joke sunao cricket ke baare mein.") is False
     assert is_on_topic("challan chaar chaar ek saat hai bhai") is True
+
+
+async def test_ask_is_pm_only(client: httpx.AsyncClient) -> None:
+    sup = (await client.post("/api/auth/login", json={"email": "ramesh@munshi.demo", "password": "Munshi@123"})).json()
+    r = await client.post("/api/ask", json={"question": "which vendor?"}, headers={"Authorization": f"Bearer {sup['token']}"})
+    assert r.status_code == 403
+    assert (await client.post("/api/ask", json={"question": "x"})).status_code == 401

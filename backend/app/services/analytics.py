@@ -135,7 +135,8 @@ TABLES: dict[str, dict[str, Any]] = {
                         ("live_seconds", "INT64", "NULLABLE", "Voice seconds used"),
                         ("tokens", "INT64", "NULLABLE", "Live API tokens used"),
                         ("sessions", "INT64", "NULLABLE", "Live sessions started"),
-                        ("off_topic_turns", "INT64", "NULLABLE", "Off-topic turns caught by the guard")]},
+                        ("off_topic_turns", "INT64", "NULLABLE", "Off-topic turns caught by the guard"),
+                        ("analyst_requests", "INT64", "NULLABLE", "Ask Munshi questions answered")]},
     "eval_results": {"desc": "Noisy-speech eval: one row per (case, SNR) streamed through the live pipeline.",
                      "partition": "run_date", "cluster": ["lang", "snr"], "fields": [
                          ("run_id", "STRING", "REQUIRED", "Eval run folder name"),
@@ -343,7 +344,7 @@ async def snapshot_rows() -> dict[str, list[dict[str, Any]]]:
         out["usage_daily"].append({"user_token": tok(usr.email or usr.name) if usr else None,
                                    "role": usr.role if usr else None, "day": u.day.isoformat(),
                                    "live_seconds": u.live_seconds, "tokens": u.tokens, "sessions": u.sessions,
-                                   "off_topic_turns": u.off_topic_turns})
+                                   "off_topic_turns": u.off_topic_turns, "analyst_requests": u.analyst_requests})
     return out
 
 

@@ -22,6 +22,8 @@ dependencies = [
   "google-cloud-texttospeech>=2.38.0",
   "google-cloud-dlp>=3.40.0",
   "google-cloud-secret-manager>=2.32.0",
+  "opentelemetry-sdk>=1.45.2",
+  "opentelemetry-exporter-gcp-trace>=1.15.0",
 ]
 
 [dependency-groups]
