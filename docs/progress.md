@@ -54,3 +54,11 @@ Evidence log per block of `plan.md` §6.
 - `eval/challans/make_challans.py`: 4 fictional sample challans (SAMPLE watermark, fake addresses/GSTIN, no logos) × clean/phone/hard variants + a truck-plate image (MH12AB4327, one digit off the Ambuja challan's MH12AB4321, for the TRUCK_MISMATCH demo).
 - `eval/vision_eval.py` with `gemini-3.8-flash` (structured JSON, thinking LOW): **12/12 challan numbers, 12/12 quantities, 12/12 rates, 12/12 truck numbers, 1/1 plate**. p50 2.66 s, so vision now **prefetches on upload** (read_challan took 666 ms when the photo arrived first).
 - Live scenarios with photo: `photo` (spoken 380 vs challan 400 → SHORTAGE → GRN 1027) and `overrate` (challan ₹395 > contract ₹370 → OVER_RATE → GRN 1028): **2/2 pass**.
+
+
+### Data foundation (ENHANCEMENT.md items 1, 3, 4, 6) ✅ (2026-11-30)
+- **1. BigQuery:** Pub/Sub → BigQuery subscription streaming verified live (11 event kinds from one voice session landed in `munshi_raw.events`); de-identified ledger snapshot auto-syncs after commits (GRN #1027 appeared); 605 eval rows loaded; `v_eval_accuracy` reproduces the eval report. Benchmark: `docs/bigquery-benchmark.md`.
+- **3. Governance:** SDP deterministic tokens (`MUNSHI_TOKEN(…)`); row-level security verified by impersonation (Pune SA 47/47 Pune, 0 Chennai; raw events Forbidden for analysts).
+- **4. Ask Munshi:** 40/40 golden set (`docs/analyst-eval.md`); voice delegation scenario passes ("Main check kar raha hoon…" → answer spoken: Ambuja, 90 bags short across 4 deliveries); 36 guardrail/API tests.
+- **6. Real-user pilot:** tooling ready (`eval/import_real.py`, `eval/testset/real_prompts.jsonl`, `--cases` in the runner, `docs/field-feedback.md`); plumbing verified with a TTS stand-in (deleted, not reported). **Real recordings still needed.**
+- **Deferred:** 2. AlloyDB (cost + DMS; awaiting approval), 5. PySpark on Managed Spark.

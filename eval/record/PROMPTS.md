@@ -27,7 +27,7 @@ Target: **≥ 3 speakers, ≥ 30 clips each in their languages.** Speak the numb
 | H06 | अंबुजा का ट्रक आया है, तीन सौ अस्सी बैग सीमेंट, चालान चार चार सात एक। | [Ambuja · OPC 53 · 380 bag · 4471] |
 | H07 | 16 mm sariya, 2 ton, Tata se, challan 3 0 4 2… sorry, 3 0 2 4. | [Tata · TMT 16 · 2000 kg · 3024] |
 | H08 | Cement 30 bag aaya, tees, three zero. Ambuja, challan 4 5 1 0. | [Ambuja · OPC 53 · 30 bag · 4510] |
-| H09 | Cement 13 bag, terah, one three. UltraTech, challan 6 6 3 1. | [UltraTech · PPC · 13 bag · 6631] |
+| H09 | Cement 13 bag, terah, one three. UltraTech, challan 6 6 3 9. | [UltraTech · PPC · 13 bag · 6639] |
 | H10 | Sattar bag cement aaya, 70, Ambuja, challan 4 5 2 2. | [Ambuja · OPC 53 · 70 bag · 4522] |
 | H11 | Satrah bag, seventeen, UltraTech PPC, challan 6 6 4 4. | [UltraTech · PPC · 17 bag · 6644] |
 | H12 | Aaj 42 mazdoor aaye, 6 mistri, Ramesh mistri chhutti pe hai. | [attendance · 42 · mistri 6 · Ramesh absent] |

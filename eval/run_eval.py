@@ -78,8 +78,12 @@ def reset(port: int, pin: str) -> None:
 # --------------------------------------------------------------------------- one job
 
 
+_CASES: dict[str, dict[str, Any]] = {}
+
+
 def clip(case_id: str, part: str) -> np.ndarray:
-    return read_wav(ROOT / "audio" / "clean" / f"{case_id}__{part}.wav")
+    real = (_CASES.get(case_id) or {}).get("audio", {}).get(part)  # real recordings carry their own audio path
+    return read_wav(Path(real) if real else ROOT / "audio" / "clean" / f"{case_id}__{part}.wav")
 
 
 def check_delivery(rb: dict[str, Any], truth: dict[str, Any]) -> dict[str, bool]:
@@ -99,6 +103,7 @@ async def run_job(case: dict[str, Any], snr: float | None, port: int, bank: np.n
     email = "senthil@munshi.demo" if case["site"] == "MAA-C" else "ramesh@munshi.demo"
     url = f"ws://127.0.0.1:{port}/ws/live?greet=false&token={await asyncio.to_thread(login, port, email)}"
     rec: dict[str, Any] = {"id": case["id"], "lang": case["lang"], "intent": case["intent"], "variant": case["variant"],
+                           "source": case.get("source", "tts"), "speaker": case.get("speaker"),
                            "snr": "clean" if snr is None else snr, "rounds": [], "latencies_ms": [],
                            "first_pass": None, "committed": None, "false_commit": False, "clarifications": 0,
                            "error": None}
@@ -237,9 +242,11 @@ async def main() -> None:
     ap.add_argument("--port", type=int, default=8101)
     ap.add_argument("--pin", default=os.getenv("DEMO_PIN", "1027"))
     ap.add_argument("--label", default="")
+    ap.add_argument("--cases", default=str(ROOT / "testset" / "cases.jsonl"), help="cases file (e.g. cases_real.jsonl)")
     a = ap.parse_args()
 
-    cases = [json.loads(line) for line in (ROOT / "testset" / "cases.jsonl").read_text().splitlines() if line]
+    cases = [json.loads(line) for line in Path(a.cases).read_text().splitlines() if line]
+    _CASES.update({c["id"]: c for c in cases})
     if a.subset in ("quick", "smoke"):
         per = 4 if a.subset == "quick" else 1
         picked: list[dict[str, Any]] = []

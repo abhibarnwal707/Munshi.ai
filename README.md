@@ -78,6 +78,18 @@ flowchart LR
   - "aaj kya aaya?" daily summary.
 - Ops Console: live action log (every tool call, rule, refused commit, human decision), per-turn latency chart with p50/p95, GRNs, stock, a demo noise generator with a mic dB meter, and a demo checklist.
 
+## Data foundation and "Ask Munshi" (governed analytics, multi-agent)
+
+- **Streaming analytics:** every action-log event goes Pub/Sub → BigQuery subscription → `munshi_raw.events` (no consumer code). The operational ledger is snapshotted into `munshi` with free load jobs, partitioned by day and clustered by site/vendor, with catalog descriptions on every column, and views for vendor scorecard, stock days left, approval history, eval accuracy, latency and cost per transaction.
+- **De-identification:** people's names, absent workers, truck plates and accounts are replaced by **Sensitive Data Protection** deterministic tokens before export (joins still work); GPS is coarsened. This is PII de-identification, not a PCI/PHI claim.
+- **Access control:** a Pune PM's analyst runs as `analyst-pnq`, which **row-level security** limits to Pune rows; raw transcripts are unreadable to analysts (authorized views only). Verified by impersonation.
+- **"Ask Munshi":** a second ADK agent (Gemini Flash) answers PM questions in Hindi or English only through guarded, read-only SQL on that governed data. The voice agent delegates history questions to it without blocking ("main check karta hoon…") and speaks the answer when it arrives. OpenTelemetry spans go to Cloud Trace.
+
+| Measured | Result | Source |
+|---|---|---|
+| Ask Munshi golden set (40 Q, EN + HI) | **40/40 correct**, incl. cross-site isolation and refusals; p50 6.9 s, p95 19.2 s | [`docs/analyst-eval.md`](docs/analyst-eval.md) |
+| BigQuery layout (2.28M synthetic rows, 5 hot queries) | **68.6% fewer bytes billed**; time-bounded queries −84–90%; stock query −82.6% with cluster-only layout | [`docs/bigquery-benchmark.md`](docs/bigquery-benchmark.md) |
+
 ## Measured results
 
 From [`docs/eval-report.md`](docs/eval-report.md) and `docs/progress.md`. Numbers are filled in only from real runs.
