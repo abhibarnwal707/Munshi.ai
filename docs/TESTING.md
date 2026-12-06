@@ -3,8 +3,9 @@
 **Live app:** https://munshi-130520644672.us-central1.run.app
 
 ## Accounts
-Log in at `/login`, or create a supervisor account with any email and password. Creating a **project manager**
-account needs the PM signup code.
+Log in at `/login`. A new **supervisor** needs an invite code from their PM (`/pm` → "+ Invite supervisor"; open
+self-signup only works when the server runs with `DEMO_MODE=true`). Creating a **project manager** account needs the
+PM signup code. Each account sees only its own site.
 
 Demo accounts exist for each role: `ramesh@` / `imran@` (supervisors, Pune), `senthil@` / `kavitha@` (supervisors,
 Chennai), `anita@` (PM, Pune) and `priya@` (PM, Chennai), all `@munshi.demo`. **The demo password and the PM signup
@@ -15,9 +16,9 @@ maintainer's local `backend/.env`. Ask the maintainer if you need them.
 |---|---|---|
 | `/site` | phone (Chrome, allow mic + camera) | supervisor accounts only |
 | `/pm` | a second phone or laptop tab | project manager accounts only (decisions are recorded under the logged-in PM) |
-| `/console` | laptop (big screen) | any logged-in account |
+| `/console` | laptop (big screen) | any logged-in account (shows that account's own site) |
 
-**Reset before each run:** Console → 🎛 Demo tools → PIN → Reset. This restores 30 days of history; the next GRN is #1027 and today's trucks are open. Accounts you created are wiped by a reset too, but the demo accounts are always re-created.
+**Reset before each run:** Console → 🎛 Demo tools → PIN → Reset (PM login, `DEMO_MODE=true`, and the `DEMO_PIN` from Secret Manager; the old 1027 PIN no longer works). This restores 30 days of history; the next GRN is #1027 and today's trucks are open. Accounts you created are wiped by a reset too, but the demo accounts are always re-created.
 
 ## AI usage limits (per account, server-enforced)
 | Limit | Value |
@@ -68,6 +69,20 @@ maintainer's local `backend/.env`. Ask the maintainer if you need them.
 
 ## Re-billing fraud check (SUSPECTED_DUPLICATE)
 After test 4, say: "Ambuja ka truck aaya, 380 bag, challan 4 9 9 9". It's the same vendor, item and qty within 3 hours under a new challan, so it is posted **with PM approval**, flagged "possible double billing".
+
+## New in the next phase: what to try
+
+| Feature | How to test |
+|---|---|
+| Confirmation mode | After any read-back the phone shows big **HAAN / NAHI** buttons (buzz + two-tone). Stay silent for ~4 s after the read-back finishes: Munshi asks only "Haan ya nahi?". Tap **NAHI**: the draft is discarded and Munshi asks what was wrong. |
+| Reconnect keeps the basket | Make a delivery, stop at the read-back, toggle airplane mode for ~5 s, turn it off. The app reconnects to the same session, says the draft is still waiting, and "haan" posts it. |
+| Offline capture | Airplane mode on, open `/site`: the Offline panel appears. Record an entry (and a challan photo), Save. The chip shows "1 waiting to sync". Airplane mode off: it uploads. Tap the mic: Munshi reads back the offline entry and waits for your "haan". |
+| PM alerts | On `/pm` tap **🔔 Enable alerts** (needs `infra/push.sh` on the live project). Lock the phone and post a short delivery from `/site`: the PM phone shows "Approval needed"; tapping it opens that card. |
+| Escalation | Leave an approval undecided: a reminder after 15 min, then the backup approver (the other site's PM) gets it after 45 min and can decide only that approval. |
+| Daily report | `/pm` → 📋 Report → Build. English + Hindi/Tamil; every number is checked against the ledger. 🖨 PDF prints it. |
+| Approximate quantity | Say "chaar sau bag ke aas paas": Munshi asks for the exact count instead of reading back 400. |
+| Duplicate photo | Upload the same challan photo for a new challan number: the entry goes to the PM as DUPLICATE_PHOTO. |
+| Undo any entry | Mark attendance or log petty cash, then "last entry undo karo": it is reversed (petty cash with a compensating row). |
 
 ## Automated checks
 ```bash
