@@ -21,6 +21,7 @@ export class LiveClient {
   private opts = { site: 'PNQ-B', ptt: false, mic: true }
   // client VAD for latency (end of user speech -> first agent audio byte)
   private noiseFloor = 0.01
+  captureRate = 0
   private speechFrames = 0
   private lastVoiceAt = 0
   private userSpoke = false
@@ -50,15 +51,27 @@ export class LiveClient {
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     })
-    this.cap = new AudioContext()
+    // Prefer a 16 kHz context: the browser's own band-limited resampler. Some browsers (Firefox) refuse to connect a
+    // mic stream to a context at a different rate; then fall back to the device rate + the worklet's FIR resampler.
+    let src: MediaStreamAudioSourceNode
+    try {
+      this.cap = new AudioContext({ sampleRate: 16000 })
+      src = this.cap.createMediaStreamSource(this.stream)
+    } catch {
+      await this.cap?.close().catch(() => {})
+      this.cap = new AudioContext()
+      src = this.cap.createMediaStreamSource(this.stream)
+    }
+    this.captureRate = this.cap.sampleRate
     await this.cap.audioWorklet.addModule('/worklets/capture.js')
-    const src = this.cap.createMediaStreamSource(this.stream)
     const node = new AudioWorkletNode(this.cap, 'capture')
     node.port.onmessage = (e) => this.onFrame(e.data.pcm as ArrayBuffer, e.data.rms as number)
     src.connect(node)
   }
 
   private onFrame(pcm: ArrayBuffer, rms: number) {
+    if (!Number.isFinite(rms)) rms = 0 // never let NaN reach the noise floor (it would disable the VAD for good)
+    if (!Number.isFinite(this.noiseFloor) || this.noiseFloor <= 0) this.noiseFloor = 0.01
     const thr = Math.max(0.012, this.noiseFloor * 2.8)
     const speaking = rms > thr
     if (!speaking) this.noiseFloor = this.noiseFloor * 0.98 + rms * 0.02

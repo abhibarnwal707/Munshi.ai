@@ -45,6 +45,8 @@ jobs:
         run: npm run build
       - name: oxlint
         run: npx oxlint
+      - name: unit tests (capture resampler)
+        run: npm test
       - name: npm audit (runtime deps)
         run: npm audit --omit=dev --audit-level=high
 
