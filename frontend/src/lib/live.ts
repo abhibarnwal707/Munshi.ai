@@ -18,6 +18,8 @@ export class LiveClient {
   private playNode: AudioWorkletNode | null = null
   private stream: MediaStream | null = null
   private closedByUser = false
+  private sessionId: string | null = null // server ledger session: a reconnect resumes it (drafts survive)
+  private retries = 0
   private opts = { site: 'PNQ-B', ptt: false, mic: true }
   // client VAD for latency (end of user speech -> first agent audio byte)
   private noiseFloor = 0.01
@@ -95,10 +97,9 @@ export class LiveClient {
     let ticket: string
     try {
       // single-use 30 s ticket: the long-lived login token never goes into a URL
-      ticket = (await api<{ ticket: string }>('/api/ws-ticket', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ purpose: 'live' }) })).ticket
+      ticket = (await api<{ ticket: string }>('/api/ws-ticket', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ purpose: 'live', resume: this.sessionId ?? undefined }) })).ticket
     } catch {
-      this.h.onStatus('reconnecting')
-      setTimeout(() => !this.closedByUser && this.connect(), 2000)
+      this.retry()
       return
     }
     if (this.closedByUser) return
@@ -119,16 +120,28 @@ export class LiveClient {
       const m = JSON.parse(e.data) as LiveMsg
       if (m.type === 'interrupted') this.flush()
       if (m.type === 'latency' && typeof m.latency_ms === 'number') this.h.onLatency?.(m.latency_ms) // server-measured
-      if (m.type === 'status' && m.state === 'ready') this.h.onStatus('ready')
+      if (m.type === 'status' && m.state === 'ready') {
+        this.retries = 0
+        if (typeof m.session_id === 'string') this.sessionId = m.session_id
+        this.h.onStatus('ready')
+      }
       if (m.type === 'ended') { this.closedByUser = true; this.ws?.close(); this.flush() } // a limit ended the session
       this.h.onMessage(m)
     }
     ws.onclose = (ev) => {
       if (this.closedByUser || ev.code === 4401 || ev.code === 4429) { this.closedByUser = true; this.h.onStatus('closed'); return }
-      this.h.onStatus('reconnecting')
-      setTimeout(() => !this.closedByUser && this.connect(), 1200)
+      this.retry()
     }
     ws.onerror = () => this.h.onStatus('error', 'connection error')
+  }
+
+  /** Exponential back-off with jitter: 1, 2, 4, 8, 15, 15 … s (a blip reconnects fast; an outage doesn't hammer). */
+  private retry() {
+    if (this.closedByUser) return
+    this.h.onStatus('reconnecting')
+    const base = Math.min(15000, 1000 * 2 ** this.retries)
+    this.retries++
+    setTimeout(() => !this.closedByUser && this.connect(), base * (0.8 + Math.random() * 0.4))
   }
 
   /** Mark "the user just finished typing" for latency in text mode. */

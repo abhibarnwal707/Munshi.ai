@@ -38,6 +38,7 @@ from app.domain import ledger
 from app.domain.models import Site
 from app.domain.relevance import is_on_topic
 from app.domain.rules import neutralize_user_text
+from app.live import resume
 from app.services import quota
 from app.services.events import bus
 
@@ -57,6 +58,12 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
         await ws.send_text(json.dumps({"type": "error", "code": "auth_required", "message": "Please log in again."}))
         await ws.close(code=4401)
         return
+    resume_sid = str(ticket_extra.get("resume") or "")
+    old = SESSIONS.get(resume_sid)
+    if old is not None and old.user_id == who.id:  # the old socket is half-open: take over from it
+        old.kick.set()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(old.closed.wait(), timeout=4)
     allowance = await quota.can_start_session(who)
     if not allowance.ok:
         await ws.send_text(json.dumps({"type": "ended", "code": allowance.reason, "message": allowance.message}))
@@ -66,14 +73,18 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
         user_site = await db.get(Site, who.site_id) if who.site_id else None
         site_row = user_site or await ledger.get_site(db, site or "PNQ-B")  # a supervisor works at their own site
         ctx = await ledger.site_context(db, site_row.id)
-    lang = lang or site_row.language_pref
-    sid = "S-" + secrets.token_hex(4)
+    parked = resume.claim(resume_sid, who.id, site_row.id)
+    lang = (parked.lang if parked else None) or lang or site_row.language_pref
+    sid = parked.sid if parked else "S-" + secrets.token_hex(4)  # same ledger session => drafts survive
     st = SessionState(session_id=sid, site_id=site_row.id, site_code=site_row.code, site_name=site_row.name,
                       created_by=who.name, lang=lang)
     st.user_id = who.id
+    if parked:
+        resume.restore(st, parked)
     agent = build_agent(st, ctx, lang)
     runner = Runner(app_name="munshi", agent=agent, session_service=_sessions)
-    await _sessions.create_session(app_name="munshi", user_id=who.name, session_id=sid)
+    if await _sessions.get_session(app_name="munshi", user_id=who.name, session_id=sid) is None:
+        await _sessions.create_session(app_name="munshi", user_id=who.name, session_id=sid)
     q = LiveRequestQueue()
     st.queue = q
     SESSIONS[sid] = st
@@ -93,11 +104,18 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
             await ws.send_bytes(b)
 
     bus.publish("session_start", session_id=sid, site=site_row.code, lang=lang, ptt=ptt, model=s.live_model,
-                user=who.name)
-    await send_json({"type": "status", "state": "ready", "session_id": sid, "site": ctx["site"], "user": who.name,
+                user=who.name, resumed=bool(parked), resumed_model=bool(parked and parked.handle))
+    await send_json({"type": "status", "state": "ready", "session_id": sid, "resumed": bool(parked),
+                     "site": ctx["site"], "user": who.name,
                      "limits": {"session_seconds": allowance.seconds_left, "idle_seconds": s.idle_timeout_seconds},
                      "expected_today": ctx["expected_today"], "model": s.live_model, "ptt": ptt})
-    if greet:
+    if parked:
+        async with session_factory()() as db:
+            drafts = await ledger.basket(db, sid)
+        st.say_system(resume.basket_event(drafts))  # type: ignore[arg-type]
+        if drafts:
+            await send_json({"type": "basket", "basket": drafts, "resumed": True})
+    elif greet:
         st.say_system(session_start_event(ctx, lang, who.name))
 
     vad = {"floor": 300.0, "frames": 0, "last_voice": 0.0, "spoke": False, "awaiting": False}
@@ -197,7 +215,10 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
     async def downstream() -> None:
         agent_speaking = False
         async for ev in runner.run_live(user_id=who.name, session_id=sid, live_request_queue=q,
-                                        run_config=run_config(ptt)):
+                                        run_config=run_config(ptt, st.resume_handle)):
+            upd = getattr(ev, "live_session_resumption_update", None)
+            if upd is not None and getattr(upd, "new_handle", None):
+                st.resume_handle = upd.new_handle  # kept for the next reconnect
             if ev.error_code:
                 await send_json({"type": "error", "code": ev.error_code, "message": ev.error_message})
                 bus.publish("error", session_id=sid, site=st.site_code, code=ev.error_code, message=ev.error_message)
@@ -273,6 +294,9 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
         limit_s = allowance.seconds_left
         while True:
             await asyncio.sleep(1.0)
+            if st.kick.is_set():
+                guard["ended"] = "superseded"
+                return  # a reconnect from the same user took over
             elapsed = time.time() - t_start
             reason = None
             if not warned and limit_s - elapsed <= 20 and limit_s > 40:
@@ -299,10 +323,12 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
 
     t0 = time.time()
     tasks = [asyncio.create_task(c) for c in (upstream(), downstream(), pump(), watchdog())]
+    model_failed = False
     try:
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for t in done:
             if t.exception() and not isinstance(t.exception(), WebSocketDisconnect):
+                model_failed = True
                 log.error("live task failed: %r", t.exception())
                 with contextlib.suppress(Exception):
                     await send_json({"type": "error", "code": "live_failed", "message": str(t.exception())})
@@ -310,11 +336,17 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
         for t in tasks:
             t.cancel()
         q.close()
-        SESSIONS.pop(sid, None)
+        if SESSIONS.get(sid) is st:
+            SESSIONS.pop(sid, None)
+        if model_failed and time.time() - t0 < 10:
+            st.resume_handle = None  # a handle that fails right away is stale: next time start the model fresh
+        if guard["ended"] not in ("off_topic",):
+            resume.park(st)  # a reconnect within the window picks up drafts + conversation
         if quota.ACTIVE.get(who.id) == sid:
             quota.ACTIVE.pop(who.id, None)
         await quota.record(who.id, live_seconds=time.time() - t0, tokens=guard["tokens"])
         bus.publish("session_end", session_id=sid, site=st.site_code, seconds=round(time.time() - t0, 1),
                     tokens=guard["tokens"], reason=guard["ended"])
+        st.closed.set()  # last: a reconnect waiting to take over may proceed now
         with contextlib.suppress(Exception):
             await ws.close()

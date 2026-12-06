@@ -25,7 +25,7 @@ def build_agent(st: SessionState, ctx: dict[str, Any], lang: str, model: str | N
                  tools=build_tools(st))  # type: ignore[arg-type]
 
 
-def run_config(ptt: bool = False) -> RunConfig:
+def run_config(ptt: bool = False, resume_handle: str | None = None) -> RunConfig:
     s = get_settings()
     vad = types.AutomaticActivityDetection(
         disabled=ptt,
@@ -44,7 +44,7 @@ def run_config(ptt: bool = False) -> RunConfig:
         realtime_input_config=types.RealtimeInputConfig(
             automatic_activity_detection=vad,
             activity_handling=types.ActivityHandling.START_OF_ACTIVITY_INTERRUPTS),
-        session_resumption=types.SessionResumptionConfig(),
+        session_resumption=types.SessionResumptionConfig(handle=resume_handle),
         context_window_compression=types.ContextWindowCompressionConfig(
             trigger_tokens=100_000, sliding_window=types.SlidingWindow(target_tokens=80_000)),
     )
