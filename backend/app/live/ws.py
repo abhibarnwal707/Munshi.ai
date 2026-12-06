@@ -313,7 +313,8 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
                 st.geo = {"lat": m.get("lat"), "lng": m.get("lng"), "acc": m.get("acc")}
             elif kind == "turn_metric":  # client-side measurement, kept for comparison
                 bus.publish("latency_client", session_id=sid, site=st.site_code, turn_id=st.turn_id,
-                            latency_ms=m.get("latency_ms"))
+                            latency_ms=m.get("latency_ms"), first_audio_ms=m.get("first_audio_ms"),
+                            source=str(m.get("source") or "client")[:32])
 
     async def downstream() -> None:
         agent_speaking = False

@@ -44,6 +44,7 @@ export default function Site() {
   const [bubbles, setBubbles] = useState<Bubble[]>([])
   const [card, setCard] = useState<Card | null>(null)
   const [awaitIds, setAwaitIds] = useState<string[]>([])
+  const firstAudioMs = useRef<number | null>(null) // tap -> first sound the supervisor hears
   const [tools, setTools] = useState<ToolRow[]>([])
   const [latency, setLatency] = useState<number | null>(null)
   const [lats, setLats] = useState<number[]>([])
@@ -80,6 +81,7 @@ export default function Site() {
   const onMessage = useCallback((m: LiveMsg) => {
     switch (m.type) {
       case 'status':
+        if (m.state === 'ready' && firstAudioMs.current != null) { client.current?.json({ type: 'turn_metric', first_audio_ms: firstAudioMs.current, source: 'greeting_clip' }); firstAudioMs.current = null }
         if (m.site) { setSiteInfo({ name: m.site.name, language: m.site.language, supervisor: m.site.supervisor }); setLang(m.site.language) }
         break
       case 'transcript':
@@ -153,6 +155,8 @@ export default function Site() {
   }, [push, closeBubbles])
 
   useEffect(() => { scroller.current?.scrollTo({ top: 1e9, behavior: 'smooth' }) }, [bubbles])
+  // warm the server's greeting cache so the first tap plays it instantly (one TTS call per text per day)
+  useEffect(() => { if (navigator.onLine) fetch('/api/greeting', { headers: { Authorization: `Bearer ${getSession()?.token ?? ''}` } }).catch(() => {}) }, [])
   useEffect(() => {
     const sync = () => syncAll(countQueue).then((n) => { countQueue(); if (n) setNotice(`${n} offline entr${n > 1 ? 'ies' : 'y'} uploaded · confirm them with Munshi`) }).catch(() => {})
     const on = () => { setOnline(true); setForceOffline(false); sync() }, off = () => setOnline(false)
@@ -161,7 +165,27 @@ export default function Site() {
     return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); client.current?.stop() }
   }, [])
 
+  // Instant greeting (NEXT_PHASE 4.2): play a cached TTS clip on tap while the Live session warms up (4-5 s cold).
+  async function playGreeting(t0: number): Promise<boolean> {
+    const ctl = new AbortController()
+    const timer = setTimeout(() => ctl.abort(), 1500) // too slow: let the model greet instead (never both)
+    try {
+      const r = await fetch('/api/greeting', { signal: ctl.signal, headers: { Authorization: `Bearer ${getSession()?.token ?? ''}` } })
+      if (!r.ok) return false
+      const text = decodeURIComponent(r.headers.get('X-Greeting-Text') ?? '')
+      const blob = await r.blob()
+      clearTimeout(timer)
+      const audio = new Audio(URL.createObjectURL(blob))
+      audio.onplaying = () => { firstAudioMs.current = Math.round(performance.now() - t0) }
+      await audio.play()
+      if (text) setBubbles((bs) => [...bs, { id: ids.current++, role: 'agent', text, live: false }])
+      return true
+    } catch { return false } finally { clearTimeout(timer) }
+  }
+
   async function start(mic = true) {
+    const t0 = performance.now()
+    const greeted = mic && navigator.onLine ? await playGreeting(t0) : false
     const c = new LiveClient({
       onMessage, onStatus: setStatus,
       onLevel: (rms, sp) => { setLevel(rms); setSpeaking(sp) },
@@ -171,7 +195,7 @@ export default function Site() {
     client.current = c
     try {
       setNotice(null)
-      await c.start({ site, ptt, mic })
+      await c.start({ site, ptt, mic, greet: !greeted })
       navigator.geolocation?.getCurrentPosition((p) => c.json({ type: 'geo', lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }), () => {}, { timeout: 8000 })
     } catch (e) {
       setStatus('error')

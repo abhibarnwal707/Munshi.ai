@@ -84,6 +84,34 @@ def metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def barge_metrics(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Barge-in during the read-back: how fast the agent stops, and whether the corrected value is committed."""
+    b = [r for r in rows if r.get("variant") == "barge"]
+    if not b:
+        return None
+    spoke = [r for r in b if (r.get("barge") or {}).get("agent_spoke")]
+    stops = sorted(r["barge"]["stop_ms"] for r in spoke if r["barge"].get("stop_ms") is not None)
+    ok = sum(1 for r in b if (r.get("committed") or {}).get("values_ok"))
+
+    def p(q: float) -> int | None:
+        return stops[min(len(stops) - 1, round(q / 100 * (len(stops) - 1)))] if stops else None
+
+    return {"n": len(b), "barged": len(spoke), "stopped": len(stops),
+            "interrupted_event": sum(1 for r in spoke if r["barge"].get("interrupted")),
+            "stop_p50": p(50), "stop_p95": p(95), "under_400ms": sum(1 for x in stops if x < 400),
+            "corrected_committed": (ok, len(b)), "false_commits": sum(1 for r in b if r.get("false_commit"))}
+
+
+def barge_line(m: dict[str, Any]) -> str:
+    k, n = m["corrected_committed"]
+    c = wilson(k, n)
+    return (f"Barge-in: n={m['n']} ({m['barged']} reached the read-back). Agent stopped talking in "
+            f"{m['stopped']}/{m['barged']}: p50 {ms(m['stop_p50'])}, p95 {ms(m['stop_p95'])}, "
+            f"{m['under_400ms']} under the 400 ms target. Corrected challan committed: {k}/{n} = "
+            f"{pc(k / n if n else None)}" + (f" [{100 * c[0]:.1f}, {100 * c[1]:.1f}]" if c else "")
+            + f". False commits: {m['false_commits']}.")
+
+
 def pricing() -> dict[str, Any]:
     import re as _re
 
@@ -142,7 +170,7 @@ def table(rows: list[dict[str, Any]]) -> str:
     snrs = sorted({str(r["snr"]) for r in rows}, key=lambda s: (s != "clean", -float(s) if s != "clean" else 0))
     out = ["| Language | " + " | ".join(f"SNR {s}" + (" dB" if s != "clean" else "") for s in snrs) + " |",
            "|---|" + "---|" * len(snrs)]
-    for metric, label, fmt in [("first_pass_number_acc", "first-pass", pc), ("after_readback_number_acc", "after read-back", pc)]:
+    for metric, label, _fmt in [("first_pass_number_acc", "first-pass", pc), ("after_readback_number_acc", "after read-back", pc)]:
         out.append(f"| **{label} number accuracy** |" + " |" * len(snrs))
         for lang in LANGS + ["ALL"]:
             cells = []
@@ -177,6 +205,10 @@ def main() -> None:
     if a.compare:
         return
     rows = [x for r in runs for x in load(r)]
+    bm = barge_metrics(rows)
+    if bm:
+        print()
+        print(barge_line(bm))
     print()
     print(table(rows))
     if a.write:

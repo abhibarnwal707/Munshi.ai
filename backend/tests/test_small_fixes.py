@@ -74,3 +74,25 @@ def test_latency_split() -> None:
     assert latency_split(2100, 10.0, 11.0, 300) == {"vad_wait_ms": 1000, "tool_ms": 300, "model_ms": 800}
     assert latency_split(900, 10.0, 0.0, 0) == {"vad_wait_ms": None, "tool_ms": 0, "model_ms": 900}
     assert latency_split(1000, 10.0, 12.0, 0)["vad_wait_ms"] is None  # transcript after audio: no fake split
+
+
+async def test_greeting_clip_cached(client, monkeypatch, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from urllib.parse import unquote
+
+    from app.config import get_settings
+    from app.services import greeting
+
+    monkeypatch.setattr(get_settings(), "local_media_dir", str(tmp_path))  # never touch the real clip cache
+
+    calls: list[str] = []
+    monkeypatch.setattr(greeting, "_synth", lambda text, lang: calls.append(text) or b"\xff\xf3fake-mp3")
+    tok = (await client.post("/api/auth/login", json={"email": "ramesh@munshi.demo", "password": "test-demo-pw"})
+           ).json()["token"]
+    h = {"Authorization": f"Bearer {tok}"}
+    r1 = await client.get("/api/greeting", headers=h)
+    r2 = await client.get("/api/greeting", headers=h)
+    assert r1.status_code == 200 and r1.headers["content-type"] == "audio/mpeg" and r2.content == r1.content
+    assert unquote(r1.headers["x-greeting-text"]).startswith("Namaste Ramesh ji") and len(calls) == 1  # cached
+    pm = (await client.post("/api/auth/login", json={"email": "anita@munshi.demo", "password": "test-demo-pw"})
+          ).json()["token"]
+    assert (await client.get("/api/greeting", headers={"Authorization": f"Bearer {pm}"})).status_code == 403

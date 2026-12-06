@@ -56,9 +56,10 @@ def synth(client: tts.TextToSpeechClient, text: str, voice: str, rate: float, pa
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--cases", default=str(ROOT / "testset" / "cases.jsonl"))
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
-    cases = [json.loads(line) for line in (ROOT / "testset" / "cases.jsonl").read_text().splitlines() if line]
+    cases = [json.loads(line) for line in Path(a.cases).read_text().splitlines() if line]
     if a.limit:
         cases = cases[: a.limit]
     client = tts.TextToSpeechClient()
@@ -75,7 +76,9 @@ def main() -> None:
             jobs.append((text, voice, rate, OUT / f"{c['id']}__{part}.wav"))
     with cf.ThreadPoolExecutor(3) as ex:
         res = list(ex.map(lambda j: synth(client, *j), jobs))
-    (ROOT / "audio" / "voices.json").write_text(json.dumps(meta, indent=1))
+    vf = ROOT / "audio" / "voices.json"
+    old = json.loads(vf.read_text()) if vf.exists() else {}
+    vf.write_text(json.dumps({**old, **meta}, indent=1))  # keep voices of other case files
     print(f"{len(jobs)} clips: {res.count('ok')} synthesized, {res.count('cached')} cached, "
           f"{res.count('failed')} failed -> {OUT}")
 

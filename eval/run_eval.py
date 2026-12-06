@@ -128,7 +128,7 @@ async def run_job(case: dict[str, Any], snr: float | None, port: int, bank: np.n
     level = noise_level_for(main, snr)
     noise = NoiseSource(bank, level, seed) if snr is not None else None
     events: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
-    state = {"first_audio": None, "speech_end": None, "audio_bytes": 0}
+    state = {"first_audio": None, "speech_end": None, "audio_bytes": 0, "last_audio": None, "interrupted_at": None}
 
     async with websockets.connect(url, max_size=None, open_timeout=20) as ws:
         json.loads(await ws.recv())
@@ -136,11 +136,14 @@ async def run_job(case: dict[str, Any], snr: float | None, port: int, bank: np.n
         async def receiver() -> None:
             async for m in ws:
                 if isinstance(m, bytes):
+                    state["last_audio"] = time.perf_counter()
                     if state["speech_end"] is not None and state["first_audio"] is None:
                         state["first_audio"] = time.perf_counter()
                     state["audio_bytes"] += len(m)
                     continue
                 ev = json.loads(m)
+                if ev["type"] == "interrupted" and state["interrupted_at"] is None:
+                    state["interrupted_at"] = time.perf_counter()
                 if ev["type"] == "latency" and "model_ms" in ev:  # server-side split of each turn's latency
                     rec.setdefault("latency_split", []).append({k: ev.get(k) for k in ("latency_ms", "vad_wait_ms",
                                                                                        "tool_ms", "model_ms")})
@@ -192,6 +195,63 @@ async def run_job(case: dict[str, Any], snr: float | None, port: int, bank: np.n
                     await asyncio.sleep(0.05)
             return got
 
+        async def stream(audio: np.ndarray) -> None:
+            t0 = time.perf_counter()
+            for i in range(0, len(audio), CHUNK):
+                await ws.send(to_pcm16(audio[i:i + CHUNK]))
+                await asyncio.sleep(max(0, t0 + (i + CHUNK) / SR - time.perf_counter()))
+
+        def noisy(x: np.ndarray) -> np.ndarray:
+            return np.clip(x + noise.take(len(x)), -1, 1) if noise is not None else x
+
+        async def barge_round() -> list[dict[str, Any]]:
+            """Wrong challan, then interrupt the agent's read-back with the right one (NEXT_PHASE 2.2.6)."""
+            lead = np.zeros(int(0.3 * SR), dtype=np.float32)
+            state["first_audio"], state["audio_bytes"], state["interrupted_at"] = None, 0, None
+            await stream(noisy(np.concatenate([lead, clip(case["id"], "main")])))
+            state["speech_end"] = time.perf_counter()
+            deadline = time.perf_counter() + 25
+            while state["first_audio"] is None and time.perf_counter() < deadline:  # wait for the read-back
+                await stream(noisy(np.zeros(CHUNK, dtype=np.float32)))
+            info: dict[str, Any] = {"agent_spoke": state["first_audio"] is not None}
+            if state["first_audio"] is not None:
+                rec["latencies_ms"].append(round((state["first_audio"] - state["speech_end"]) * 1000))
+                delay = random.Random(seed).uniform(0.3, 1.5)  # barge in 300-1500 ms into the read-back
+                t_end = time.perf_counter() + delay
+                while time.perf_counter() < t_end:
+                    await stream(noisy(np.zeros(CHUNK, dtype=np.float32)))
+                state["interrupted_at"] = None
+                t_barge = time.perf_counter()
+                info["delay_ms"] = round(delay * 1000)
+                await stream(noisy(clip(case["id"], "barge")))
+                t_tail = time.perf_counter() + 1.5
+                while time.perf_counter() < t_tail:
+                    await stream(noisy(np.zeros(CHUNK, dtype=np.float32)))
+                ia, la = state["interrupted_at"], state["last_audio"]
+                info["interrupted"] = ia is not None
+                # stop time: the server's interrupted event, else when agent audio stopped arriving
+                stop = ia if ia is not None else (la if la is not None and la < t_tail - 1.0 else None)
+                info["stop_ms"] = round((stop - t_barge) * 1000) if stop is not None and stop >= t_barge else None
+            rec["barge"] = info
+            state["speech_end"] = time.perf_counter()
+            pre: list[dict[str, Any]] = []
+            while not events.empty():  # everything up to the end of the barge clip
+                pre.append(events.get_nowait())
+            post: list[dict[str, Any]] = []
+            deadline = time.perf_counter() + 25
+            while time.perf_counter() < deadline:  # the agent's answer to the correction (normally a re-read-back)
+                await stream(noisy(np.zeros(CHUNK, dtype=np.float32)))
+                while not events.empty():
+                    post.append(events.get_nowait())
+                if any(e["type"] == "turn_complete" for e in post) and \
+                        any(e["type"] == "transcript" and e["role"] == "agent" for e in post):
+                    break
+            if state["last_audio"] is not None:  # let the re-read-back play out before answering it
+                play_until = state["last_audio"] + 0.6
+                while time.perf_counter() < play_until:
+                    await stream(noisy(np.zeros(CHUNK, dtype=np.float32)))
+            return pre + post
+
         tool_name = "match_delivery" if case["intent"] == "delivery" else "mark_attendance"
         checker = check_delivery if case["intent"] == "delivery" else check_attendance
         part = "main"
@@ -201,8 +261,14 @@ async def run_job(case: dict[str, Any], snr: float | None, port: int, bank: np.n
         rec["confirm_repeats"] = 0
         repeats_left = 2
         confirm_repeats_left = 2  # harness v3: a real supervisor answers "haan ya nahi?" with another "haan"
+        barge_first = case.get("variant") == "barge"
         for _rnd in range(6):
-            got = await say(part, confirm_sent)
+            if barge_first:
+                barge_first = False
+                got = await barge_round()
+                part = "barge"
+            else:
+                got = await say(part, confirm_sent)
             heard_anything = any(e["type"] in ("transcript", "tool") for e in got)
             if not heard_anything and repeats_left > 0:  # agent didn't react: a real user says it again
                 repeats_left -= 1

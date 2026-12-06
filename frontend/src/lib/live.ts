@@ -20,7 +20,7 @@ export class LiveClient {
   private closedByUser = false
   private sessionId: string | null = null // server ledger session: a reconnect resumes it (drafts survive)
   private retries = 0
-  private opts = { site: 'PNQ-B', ptt: false, mic: true }
+  private opts = { site: 'PNQ-B', ptt: false, mic: true, greet: true }
   // client VAD for latency (end of user speech -> first agent audio byte)
   private noiseFloor = 0.01
   captureRate = 0
@@ -108,7 +108,7 @@ export class LiveClient {
       return
     }
     if (this.closedByUser) return
-    const q = new URLSearchParams({ site: this.opts.site, ptt: String(this.opts.ptt), ticket })
+    const q = new URLSearchParams({ site: this.opts.site, ptt: String(this.opts.ptt), greet: String(this.opts.greet), ticket })
     const ws = new WebSocket(`${proto}://${location.host}/ws/live?${q}`)
     ws.binaryType = 'arraybuffer'
     this.ws = ws

@@ -456,6 +456,25 @@ async def _photo_of_escalated(me: User, pid: str) -> bool:
     return bool(n)
 
 
+@router.get("/greeting")
+async def greeting(me: User = Depends(require_role("supervisor"))) -> Response:
+    """Instant greeting clip (MP3) played while the live session warms up; text in the X-Greeting-Text header."""
+    from urllib.parse import quote
+
+    from app.services import greeting as gr
+
+    st = await resolve_site(me, None)
+    async with session_factory()() as db:
+        ctx = await ledger.site_context(db, st.id)
+    text = gr.greeting_text(ctx, st.language_pref, me.name)
+    try:
+        data = await gr.clip(text, st.language_pref)
+    except Exception as e:  # TTS unavailable: the model greets as before
+        raise HTTPException(503, "greeting unavailable") from e
+    return Response(data, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=600",
+                                                            "X-Greeting-Text": quote(text)})
+
+
 @router.get("/photos/{pid}")
 async def get_photo(pid: str, me: User = Depends(current_user)) -> Response:
     meta = await photos.photo_meta(pid)
