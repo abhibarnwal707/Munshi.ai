@@ -212,7 +212,7 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
 
     agent_state = {"speaking": False}
     # confirmation mode: after a read-back, wait for haan/nahi; re-ask in one word if the answer is lost in noise
-    confirm: dict[str, Any] = {"ids": [], "since": None, "reasked": 0}
+    confirm: dict[str, Any] = {"ids": [], "since": None, "reasked": 0, "reask_turn": False}
     # the phone keeps playing for seconds after the model's turn_complete: track when playback really ends
     playback = {"until": 0.0}
     side_tasks: set[asyncio.Task[None]] = set()
@@ -225,6 +225,13 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
             if confirm["ids"]:
                 confirm.update(ids=[], since=None, reasked=0)
                 await send_json({"type": "await_confirm", "draft_ids": []})
+            return
+        # only a turn that READ BACK a draft (or asked our one-word re-ask) waits for haan/nahi; after a
+        # clarifying question the user is answering that, not confirming
+        armed = st.fresh_readback or confirm["reask_turn"]
+        st.fresh_readback, confirm["reask_turn"] = False, False
+        if not armed:
+            confirm["since"] = None
             return
         if ids != confirm["ids"]:
             confirm["reasked"] = 0
@@ -420,6 +427,7 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
                     and time.time() - confirm["since"] >= s.confirm_reask_seconds):
                 confirm["reasked"] += 1
                 confirm["since"] = None  # restarts after the agent's next turn
+                confirm["reask_turn"] = True
                 bus.publish("confirm_reask", session_id=sid, site=st.site_code, n=confirm["reasked"])
                 q_text = REASK.get(st.lang, REASK["hi"])
                 st.say_system(f"No answer was heard to your read-back (noise). Ask ONLY this, nothing else: "

@@ -90,6 +90,9 @@ def logged(st: SessionState, blocking: bool = True) -> Callable[[ToolFn], Functi
                         name=fn.__name__, call_id=call["id"], latency_ms=ms, ok=res.get("ok", True),
                         next_action=res.get("next_action"), result=_summary(res))
             st.turn_tool_ms += ms
+            if isinstance(res, dict) and res.get("draft_id") and res.get("next_action") in ("PROCEED",
+                                                                                         "POST_WITH_APPROVAL"):
+                st.fresh_readback = True
             st.outbox.put_nowait({"type": "tool", "name": fn.__name__, "latency_ms": ms, "result": res})
             return res
 
