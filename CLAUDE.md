@@ -86,6 +86,17 @@ The prototype is evaluated against PS2's requirements plus the shortlisting feed
 | 15 | **Feedback item: validate the >95% number-accuracy target** | Reproducible noisy-speech eval harness with a published report (accuracy by language × noise level) | `eval/`, `docs/eval-report.md` |
 | 16 | Bonus: classify, summarise or transform contributions for other audiences | Daily site report generated in English + the supervisor's language | Stretch, Section 12 P10 |
 
+**Evidence map (updated 2026-12-06, next phase):**
+- #2 corrections/barge-in: `tests/test_resume.py`, eval barge-in cases (`eval/build_barge.py`, report "Barge-in" line), live scenario `beat1` on the deployed service.
+- #7 exceptions: 13 rule types incl. `DUPLICATE_PHOTO`, approximate quantities → CLARIFY (`tests/test_colloquial_numbers.py`).
+- #8 HITL: Web Push alerts + escalation to a backup approver (`tests/test_escalation.py`, `infra/push.sh`).
+- #9 transaction safety: guard table `tests/data/confirmations.jsonl` (192 cases), injection tests, atomic GRN numbering, undo of any entry, offline entries become drafts only.
+- #11 field resilience: confirmation mode (HAAN/NAHI + one-word re-ask), resampler fix with tests, reconnect/resume, offline capture, loud-site hint, failure analysis `docs/failure-analysis.md`.
+- #13 latency: split into wait-for-end / tool / model (`latency_split`), instant greeting clip.
+- #15 accuracy: frozen dev/test split, Wilson CIs, 3 seeds on the test split, competing-talker condition (`docs/eval-report.md`).
+- #16 bonus: daily bilingual report with every number verified against the ledger (`tests/test_daily_report.py`).
+- Security/data: `docs/security.md`; architecture as deployed: `docs/architecture.md`.
+
 > ⚠️ **Highest-weight items:** #2, #3, #11 and #15, because the feedback names them explicitly. If time gets tight, protect these above everything else.
 
 ---
@@ -559,4 +570,5 @@ ai-munshi/
 - `match_delivery` creates the draft directly (no separate `prepare_entry` round-trip).
 - Commit guard: the **user's own transcript** must be affirmative with no conflicting numbers; the model's words only need to be non-negative.
 - VAD tuned by eval: START_SENSITIVITY_HIGH, END_SENSITIVITY_LOW, prefix 400 ms, silence 1000 ms (user asked for a pause before replies).
-- Cut for time: FCM push, Cloud Workflows escalation, Looker Studio, Vertex AI Search, Agent Engine, offline sync.
+- Built in the next phase (2026-12-06): offline sync; PM alerts via standard VAPID Web Push (not FCM); escalation via a Cloud Scheduler sweep (not Workflows); Alembic migrations (replacing create_all). Still roadmap: Looker Studio, Vertex AI Search, Agent Engine / Gemini Enterprise publication.
+- One Cloud Run instance by design (in-memory sessions/bus); see `docs/architecture.md`.
