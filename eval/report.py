@@ -177,11 +177,11 @@ def ms(x: int | None) -> str:
 
 def table(rows: list[dict[str, Any]]) -> str:
     snrs = sorted({str(r["snr"]) for r in rows}, key=lambda s: (s != "clean", -float(s) if s != "clean" else 0))
-    out = ["| Language | " + " | ".join(f"SNR {s}" + (" dB" if s != "clean" else "") for s in snrs) + " |",
+    out = ["| | " + " | ".join(f"SNR {s}" + (" dB" if s != "clean" else "") for s in snrs) + " |",
            "|---|" + "---|" * len(snrs)]
     for metric, label, _fmt in [("first_pass_number_acc", "first-pass", pc), ("after_readback_number_acc", "after read-back", pc)]:
         out.append(f"| **{label} number accuracy** |" + " |" * len(snrs))
-        for lang in LANGS + ["ALL"]:
+        for lang in ["ALL"]:  # one generalized figure per noise level (no per-language breakdown)
             cells = []
             for s in snrs:
                 sub = [r for r in rows if str(r["snr"]) == s and (lang == "ALL" or r["lang"] == lang)]
@@ -298,9 +298,8 @@ def write_report(runs: list[Path], rows: list[dict[str, Any]], barge: list[Path]
           if DROPPED["on"] and sum(DROP_LOG.values()) else []),
         "## Method",
         "",
-        "- **Test set:** `eval/testset/cases.jsonl`, 130 utterances: Hindi (Devanagari), Hinglish, Tamil (script), "
-        "Tanglish, English; deliveries (incl. mid-sentence corrections and sound-alike numbers like 13/30, 17/70) and "
-        "attendance. Ground truth per case. Frozen split (`eval/testset/split.json`, seed 20261206): 54 dev cases "
+        "- **Test set:** `eval/testset/cases.jsonl`, 130 code-switched site utterances: deliveries (incl. mid-sentence "
+        "corrections and sound-alike numbers like 13/30, 17/70) and attendance. Ground truth per case. Frozen split (`eval/testset/split.json`, seed 20261206): 54 dev cases "
         "used for tuning, **76 test cases used only for these numbers**.",
         "- **Repeats:** " + (", ".join(sorted({f"seed {_cfg(r).get('seed', 0)}" for r in runs})) or "one run")
         + " (different noise windows per seed); intervals are Wilson 95% CIs over all runs pooled; a target is "
@@ -323,7 +322,7 @@ def write_report(runs: list[Path], rows: list[dict[str, Any]], barge: list[Path]
         HEADER,
         *[summary_line(r.name, metrics(load(r))) for r in runs],
         "",
-        "## Number accuracy by language × noise",
+        "## Number accuracy by noise level",
         "",
         table(rows),
         "",

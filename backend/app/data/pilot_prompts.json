@@ -1,152 +1,152 @@
 [
  {
   "id": "H01",
-  "lang": "hinglish",
+  "lang": "pilot",
   "text": "Ambuja ka truck aaya hai, 400 bag cement… nahi nahi, 380 bag. Challan 4471."
  },
  {
   "id": "H02",
-  "lang": "hinglish",
+  "lang": "pilot",
   "text": "UltraTech se 250 bag PPC cement aaya, challan number 6 6 2 0."
  },
  {
   "id": "H03",
-  "lang": "hinglish",
+  "lang": "pilot",
   "text": "Tata ka sariya aaya hai, 12 mm, dedh ton. Challan 3 0 1 7."
  },
  {
   "id": "H04",
-  "lang": "hinglish",
+  "lang": "pilot",
   "text": "Shree Ganesh wale ne reti bheji, 2 brass. Challan 8 8 0 5."
  },
  {
   "id": "H05",
-  "lang": "hinglish",
+  "lang": "pilot",
   "text": "Balaji Bricks se 5000 eent aayi hai… nahi, 4500. Challan 1 2 9 9."
  },
  {
   "id": "H06",
-  "lang": "hi",
+  "lang": "pilot",
   "text": "अंबुजा का ट्रक आया है, तीन सौ अस्सी बैग सीमेंट, चालान चार चार सात एक।"
  },
  {
   "id": "H07",
-  "lang": "hinglish",
+  "lang": "pilot",
   "text": "16 mm sariya, 2 ton, Tata se, challan 3 0 4 2… sorry, 3 0 2 4."
  },
  {
   "id": "H08",
-  "lang": "hinglish",
+  "lang": "pilot",
   "text": "Cement 30 bag aaya, tees, three zero. Ambuja, challan 4 5 1 0."
  },
  {
   "id": "H09",
-  "lang": "hinglish",
+  "lang": "pilot",
   "text": "Cement 13 bag, terah, one three. UltraTech, challan 6 6 3 9."
  },
  {
   "id": "H10",
-  "lang": "hinglish",
+  "lang": "pilot",
   "text": "Sattar bag cement aaya, 70, Ambuja, challan 4 5 2 2."
  },
  {
   "id": "H11",
-  "lang": "hinglish",
+  "lang": "pilot",
   "text": "Satrah bag, seventeen, UltraTech PPC, challan 6 6 4 4."
  },
  {
   "id": "H12",
-  "lang": "hinglish",
+  "lang": "pilot",
   "text": "Aaj 42 mazdoor aaye, 6 mistri, Ramesh mistri chhutti pe hai."
  },
  {
   "id": "H18",
-  "lang": "hinglish",
+  "lang": "pilot",
   "text": "Pachpan bag cement, 55, Ambuja, challan 4 6 0 3."
  },
  {
   "id": "H19",
-  "lang": "hinglish",
+  "lang": "pilot",
   "text": "Pachees bag, 25, UltraTech, challan 6 7 0 8."
  },
  {
-  "id": "T01",
-  "lang": "tanglish",
-  "text": "Inniki 23 workers vandhaanga, 4 mason, Murugan leave."
+  "id": "H21",
+  "lang": "pilot",
+  "text": "अल्ट्राटेक से 255 बैग... नहीं नहीं, 245 बैग पीपीसी सीमेंट आया है, चालान नंबर दो छह आठ एक।"
  },
  {
-  "id": "T02",
-  "lang": "ta",
-  "text": "இன்னிக்கு இருபத்தி மூணு பேர் வந்தாங்க, நாலு மேஸ்திரி, முருகன் லீவு."
+  "id": "H22",
+  "lang": "pilot",
+  "text": "अल्ट्राटेक का ट्रक आया है, 180 बैग पीपीसी सीमेंट, चालान नंबर दो छह शून्य छह।"
  },
  {
-  "id": "T03",
-  "lang": "tanglish",
-  "text": "Murugan Aggregates-la irundhu 20 mm jalli vandhirukku, 300 cft, challan 5 5 2 3."
+  "id": "H23",
+  "lang": "pilot",
+  "text": "अंबुजा का ट्रक आया है, 40 बैग सीमेंट, चालान नंबर सात पांच शून्य आठ।"
  },
  {
-  "id": "T04",
-  "lang": "tanglish",
-  "text": "UltraTech cement 250 bag… illa illa, 240 bag. Challan 6 6 2 0."
+  "id": "H24",
+  "lang": "pilot",
+  "text": "बालाजी का ट्रक आया है, 4500 ईंट, चालान नंबर छह शून्य छह दो।"
  },
  {
-  "id": "T05",
-  "lang": "ta",
-  "text": "அல்ட்ராடெக் சிமெண்ட் இருநூற்று நாற்பது மூட்டை வந்திருக்கு, சலான் ஆறு ஆறு இரண்டு பூஜ்யம்."
+  "id": "H25",
+  "lang": "pilot",
+  "text": "अंबुजा का ट्रक आया है, 380 बैग सीमेंट, चालान नंबर सात शून्य चार तीन।"
  },
  {
-  "id": "T06",
-  "lang": "tanglish",
-  "text": "M-sand 2 unit vandhuchu, Murugan Aggregates, challan 5 6 0 1."
+  "id": "H26",
+  "lang": "pilot",
+  "text": "टाटा से 2.5 टन... नहीं नहीं, 1.5 टन बारह एमएम सरिया आया है, चालान नंबर नौ एक छह छह।"
  },
  {
-  "id": "T07",
-  "lang": "tanglish",
-  "text": "Cement muppadhu bag, 30, UltraTech, challan 6 7 1 2."
+  "id": "H27",
+  "lang": "pilot",
+  "text": "अंबुजा का ट्रक आया है, 370 बैग सीमेंट, चालान नंबर नौ पांच नौ पांच।"
  },
  {
-  "id": "T08",
-  "lang": "tanglish",
-  "text": "Cement padhimoonu bag, 13, UltraTech, challan 6 7 1 9."
+  "id": "H28",
+  "lang": "pilot",
+  "text": "अल्ट्राटेक से 230 बैग... नहीं नहीं, 180 बैग पीपीसी सीमेंट आया है, चालान नंबर सात आठ आठ शून्य।"
  },
  {
-  "id": "T15",
-  "lang": "tanglish",
-  "text": "Tata kambi 12 mm, oru ton, challan 3 0 5 5."
+  "id": "H29",
+  "lang": "pilot",
+  "text": "अंबुजा का ट्रक आया है, 17 बैग सीमेंट, चालान नंबर एक चार एक पांच।"
  },
  {
-  "id": "E01",
-  "lang": "en",
-  "text": "Ambuja truck is here, 380 bags of OPC cement, challan 4 4 7 1."
+  "id": "H30",
+  "lang": "pilot",
+  "text": "Ambuja ka truck aaya hai, 385 bag cement, challan number 8 8 9 8."
  },
  {
-  "id": "E02",
-  "lang": "en",
-  "text": "Received 1.5 tonnes of 12 mm TMT from Tata, challan 3 0 1 7."
+  "id": "H31",
+  "lang": "pilot",
+  "text": "Ambuja se 405 bag... nahi nahi, 385 bag cement aaya hai, challan number 7 5 8 5."
  },
  {
-  "id": "E03",
-  "lang": "en",
-  "text": "Two brass of river sand from Shree Ganesh, challan 8 8 0 5… wait, 8 8 5 0."
+  "id": "H32",
+  "lang": "pilot",
+  "text": "Balaji se 5500 ... nahi nahi, 5000 eent aaya hai, challan number 4 2 7 4."
  },
  {
-  "id": "E04",
-  "lang": "en",
-  "text": "Thirty bags, three zero, UltraTech PPC, challan 6 6 9 0."
+  "id": "H33",
+  "lang": "pilot",
+  "text": "UltraTech ka truck aaya hai, 245 bag PPC cement, challan number 9 1 4 5."
  },
  {
-  "id": "E05",
-  "lang": "en",
-  "text": "Thirteen bags, one three, Ambuja, challan 4 6 1 3."
+  "id": "H34",
+  "lang": "pilot",
+  "text": "Shree Ganesh se 7 brass... nahi nahi, 5 brass reti aaya hai, challan number 6 1 8 8."
  },
  {
-  "id": "E06",
-  "lang": "en",
-  "text": "Today 40 workers came, 5 masons, Sunil is on leave."
+  "id": "H35",
+  "lang": "pilot",
+  "text": "Tata se 6 ton... nahi nahi, 4 ton 12 mm sariya aaya hai, challan number 5 3 6 5."
  },
  {
-  "id": "E10",
-  "lang": "en",
-  "text": "Fifty bags… no, fifteen, one five, Ambuja, challan 4 6 2 0."
+  "id": "H36",
+  "lang": "pilot",
+  "text": "Ambuja ka truck aaya hai, 400 bag cement, challan number 8 3 6 2."
  }
 ]

@@ -57,8 +57,6 @@ maintainer's local `backend/.env`. Ask the maintainer if you need them.
 | 12 | "Aaj kya kya aaya?" | Spoken summary of today's GRNs and pending approvals |
 | 13 | Tap 📷 → photo of `eval/challans/challan_ultratech_6620_phone.jpg` on screen → "UltraTech ka 250 bag, challan 6620" | Challan read by Gemini Flash → **over-rate** (₹395 vs contract ₹370) → PM |
 
-**Chennai (Tamil / Tanglish):** sign in to `/site` as Senthil or Kavitha (Chennai), then say "Inniki 23 workers vandhaanga, 4 mason, Murugan leave" and "Seri, podu", or "Murugan lorry vandhirukku, 300 cft jalli, challan 5 5 2 3".
-
 **Noise:** Console → Demo tools → Play site noise next to the phone. If the noise is extreme, toggle **PTT** on `/site` before tapping the mic (hold to talk).
 
 ## Off-topic and limits check
@@ -79,7 +77,7 @@ After test 4, say: "Ambuja ka truck aaya, 380 bag, challan 4 9 9 9". It's the sa
 | Offline capture | Airplane mode on, open `/site`: the Offline panel appears. Record an entry (and a challan photo), Save. The chip shows "1 waiting to sync". Airplane mode off: it uploads. Tap the mic: Munshi reads back the offline entry and waits for your "haan". |
 | PM alerts | On `/pm` tap **🔔 Enable alerts** (needs `infra/push.sh` on the live project). Lock the phone and post a short delivery from `/site`: the PM phone shows "Approval needed"; tapping it opens that card. |
 | Escalation | Leave an approval undecided: a reminder after 15 min, then the backup approver (the other site's PM) gets it after 45 min and can decide only that approval. |
-| Daily report | `/pm` → 📋 Report → Build. English + Hindi/Tamil; every number is checked against the ledger. 🖨 PDF prints it. |
+| Daily report | `/pm` → 📋 Report → Build. two languages; every number is checked against the ledger. 🖨 PDF prints it. |
 | Approximate quantity | Say "chaar sau bag ke aas paas": Munshi asks for the exact count instead of reading back 400. |
 | Duplicate photo | Upload the same challan photo for a new challan number: the entry goes to the PM as DUPLICATE_PHOTO. |
 | Undo any entry | Mark attendance or log petty cash, then "last entry undo karo": it is reversed (petty cash with a compensating row). |

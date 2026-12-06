@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from 'react'
 import { EntryRecorder } from '../lib/offline'
 
 type Prompt = { id: string; lang: string; text: string }
-const LANG: Record<string, string> = { hi: 'Hindi', hinglish: 'Hinglish', ta: 'Tamil', tanglish: 'Tanglish', en: 'English' }
 
 export default function Record() {
   const k = new URLSearchParams(location.search).get('k') ?? ''
@@ -13,7 +12,6 @@ export default function Record() {
   const [speaker, setSpeaker] = useState(localStorage.getItem('munshi.pilot.speaker') ?? '')
   const [consent, setConsent] = useState(false)
   const [noisy, setNoisy] = useState(false)
-  const [lang, setLang] = useState('all')
   const [done, setDone] = useState<Record<string, 'ok' | 'err' | 'up'>>({})
   const [rec, setRec] = useState<string | null>(null)
   const recorder = useRef<EntryRecorder | null>(null)
@@ -42,7 +40,7 @@ export default function Record() {
   }
 
   if (err && !prompts.length) return <div className="p-6 text-center text-bad">{err}</div>
-  const shown = prompts.filter((p) => lang === 'all' || p.lang === lang)
+  const shown = prompts
   const count = Object.values(done).filter((v) => v === 'ok').length
   return (
     <div className="mx-auto min-h-full max-w-md space-y-4 bg-paper p-4 pb-16">
@@ -58,9 +56,6 @@ export default function Record() {
         <span>I agree that these recordings of my voice are used only to evaluate AI Munshi's accuracy for this hackathon, and I'm recording only myself.</span>
       </label>
       <div className="flex gap-2 text-sm">
-        <select className="h-10 flex-1 rounded-lg border border-line bg-card px-2" value={lang} onChange={(e) => setLang(e.target.value)}>
-          <option value="all">All languages</option>{Object.entries(LANG).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-        </select>
         <button className={`h-10 rounded-lg px-3 font-semibold ${noisy ? 'bg-warn text-ink' : 'border border-line bg-card'}`} onClick={() => setNoisy(!noisy)}>
           {noisy ? '🔊 Recording in real noise' : '🤫 Quiet room'}
         </button>
@@ -73,7 +68,7 @@ export default function Record() {
             {rec === p.id ? '■' : '🎙'}
           </button>
           <div className="min-w-0 flex-1">
-            <div className="text-[11px] font-semibold uppercase text-muted">{p.id} · {LANG[p.lang]}</div>
+            <div className="text-[11px] font-semibold uppercase text-muted">{p.id}</div>
             <div className="text-[17px] leading-snug text-ink">{p.text}</div>
           </div>
           <div className="w-6 text-center">{done[p.id] === 'ok' ? '✅' : done[p.id] === 'up' ? '⏳' : done[p.id] === 'err' ? '⚠️' : ''}</div>

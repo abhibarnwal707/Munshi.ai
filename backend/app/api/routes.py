@@ -596,7 +596,7 @@ async def pilot_upload(k: str = Form(...), speaker: str = Form(...), prompt_id: 
         raise HTTPException(400, "consent is required")
     spk = speaker.strip().lower()
     if not _PILOT_RE.match(spk) or condition not in ("quiet", "noisy") or not __import__("re").match(
-            r"^[HTE]\d{2}$", prompt_id):
+            r"^H\d{2}$", prompt_id):
         raise HTTPException(400, "bad speaker / prompt / condition")
     data = await audio.read()
     if len(data) > 4 * 1024 * 1024:

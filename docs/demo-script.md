@@ -1,6 +1,6 @@
 # Demo video script (NEXT_PHASE 2.4)
 
-**Goal:** show, live and in real noise, what the judges asked for: Hindi and Tamil mid-sentence corrections under loud construction noise, and the measured number accuracy. 3–4 minutes, one continuous take where possible. Keep the raw footage.
+**Goal:** show, live and in real noise, what the judges asked for: mid-sentence corrections under loud construction noise, and the measured number accuracy. 3–4 minutes, one continuous take where possible. Keep the raw footage.
 
 ## Setup checklist (do in this order, 30 minutes before)
 
@@ -18,10 +18,10 @@
 
 | # | Time | Who / what | Exact words | Must be visible |
 |---|---|---|---|---|
-| 0 | 0:00–0:15 | Narrator | "AI Munshi records site deliveries by voice in Hindi and Tamil, in real noise. Everything you see is live." | dB meter ≥ 85 |
-| 1 | 0:15–1:15 | Supervisor (Hindi, Pune) | "Ambuja ka truck aaya hai, **400 bag cement… nahi nahi, 380 bag**, challan **4471**." Snap the challan photo. While Munshi reads back, **barge in**: "**Ruko**, challan **4417** hai." Munshi re-reads digit by digit; the HAAN/NAHI screen appears; say "**haan**". | Live transcript with ~~400~~ 380, the agent stopping mid-sentence, latency chip, action log rows |
+| 0 | 0:00–0:15 | Narrator | "AI Munshi records site deliveries by voice, in the supervisor's own words, in real noise. Everything you see is live." | dB meter ≥ 85 |
+| 1 | 0:15–1:15 | Supervisor (Pune) | "Ambuja ka truck aaya hai, **400 bag cement… nahi nahi, 380 bag**, challan **4471**." Snap the challan photo. While Munshi reads back, **barge in**: "**Ruko**, challan **4417** hai." Munshi re-reads digit by digit; the HAAN/NAHI screen appears; say "**haan**". | Live transcript with ~~400~~ 380, the agent stopping mid-sentence, latency chip, action log rows |
 | 2 | 1:15–2:00 | Exception + PM | Munshi flags **SHORTAGE 20 bags** and says the PM will approve. The PM phone (locked) shows the push; tap it, it opens the card with the photo, tap **Approve**. Munshi says "PM ne approve kar diya". | Push on the lock screen, card with ₹ at risk, "human decision" row on the console |
-| 3 | 2:00–2:35 | Supervisor (Tamil/Tanglish, Chennai) | "Murugan Aggregates, **250 cft… illa, 240 cft**, challan **1 2 3**." Then "aamaa". Then attendance: "Inniki 23 workers vandhaanga, 4 mason, Murugan leave." | Tamil reply, corrected value in the read-back |
+| 3 | 2:00–2:35 | Second correction + attendance | "UltraTech se **250 bag… nahi nahi, 240 bag** PPC cement, challan **6 6 2 0**." Then "haan". Then attendance: "Aaj 23 log aaye, 4 mistri, Sunil chhutti pe." | Corrected value in the read-back; attendance counts |
 | 4 | 2:35–3:05 | Duplicate + undo | Repeat challan 4417 → **BLOCK** naming the original GRN. "Last entry undo karo" → reversed, compensating rows in the ledger. | Console ledger rows |
 | 5 | 3:05–3:30 | Narrator over the console | Session p50/p95 latency, the action log, and the eval table **with confidence intervals** from `docs/eval-report.md`. Say the after-read-back number and its CI exactly as the report states it, including if the target is not met. | Eval matrix with CIs |
 

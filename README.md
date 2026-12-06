@@ -2,7 +2,7 @@
 
 **Speak it on site. It's verified, posted and approved.**
 
-AI Munshi is a real-time, voice-to-voice clerk for Indian construction sites, built on the **Gemini Live API** (`gemini-3.8-live`, native audio) with **Google ADK** on **Google Cloud**. A site supervisor speaks Hindi, Tamil, English, Hinglish or Tanglish over site noise and snaps the delivery challan. Munshi:
+AI Munshi is a real-time, voice-to-voice clerk for Indian construction sites, built on the **Gemini Live API** (`gemini-3.8-live`, native audio) with **Google ADK** on **Google Cloud**. A site supervisor speaks naturally, mixing languages the way people do on site, over site noise and snaps the delivery challan. Munshi:
 - understands mid-sentence corrections and barge-in,
 - reads the challan with Gemini Flash,
 - runs a **3-way match (spoken qty × challan × open PO)** and the site rules,
@@ -22,7 +22,7 @@ Every step is visible in a live action log with latency.
 
 | Ask | Where |
 |---|---|
-| Live Hindi/Tamil **mid-sentence corrections** under loud construction noise | Demo beat 1 + 3; `/console` noise generator with dB meter; corrections struck through on the read-back card |
+| Live **mid-sentence corrections** under loud construction noise | Demo beat 1 + 3; `/console` noise generator with dB meter; corrections struck through on the read-back card |
 | **Validate the >95% number-accuracy target** | [`docs/eval-report.md`](docs/eval-report.md): 76 frozen test utterances (5 language styles) streamed through the real live pipeline in construction noise, 2 seeds. **Qty/challan correct after read-back at 5–10 dB: 92.0% [89.1, 94.2] (n=225): target not met**; first pass 96.4% [94.3, 97.8]; **0 false commits**. Why the rest fail: [`docs/failure-analysis.md`](docs/failure-analysis.md). Synthetic voices only; the real-voice pilot is pending. |
 | Native audio, sub-second turn-taking | Gemini Live audio-to-audio; latency chip per turn; p50/p95 on the console (measured, includes a deliberate 1 s end-of-sentence pause) |
 | Tool calling, multi-step orchestration, HITL, transaction safety | `read_challan → match_delivery → (read-back) → commit_entry → request_approval → PM decision spoken back`; all write tools **BLOCKING** |
@@ -58,10 +58,10 @@ flowchart LR
 2. `commit_entry` succeeds only if **the user's own words**, taken from the server-side input transcript and not just what the model claims, are a clear yes, contain no negation, and **carry no number that conflicts** with the draft. A tap on Confirm also works.
 3. Idempotency: one posted GRN per (vendor, challan), so duplicates are **blocked** with the original GRN named.
 4. Ledgers are **append-only**: undo (within 2 minutes) writes compensating rows.
-5. An independent Hindi/Tamil/English **number-word parser** cross-checks the model's tool arguments against the transcript, with self-corrections handled ("400… nahi nahi, 380"). Sound-alike numbers (13/30, 17/70) are re-asked digit by digit when the PO or challan says the other one.
+5. An independent **number-word parser** (digits, spoken number words and colloquial forms such as "dedh sau") cross-checks the model's tool arguments against the transcript, with self-corrections handled ("400… nahi nahi, 380"). Sound-alike numbers (13/30, 17/70) are re-asked digit by digit when the PO or challan says the other one.
 
 ### Features
-- Hindi, Hinglish, Tamil, Tanglish and English in and out; site-context priming (vendors, items, workers, open POs).
+- Multilingual, code-switched speech in and out, replying in the speaker's own style; site-context priming (vendors, items, workers, open POs).
 - Barge-in with an instant playback flush; push-to-talk fallback for extreme noise.
 - Challan photo → Gemini Flash structured JSON (vendor, challan, truck, lines, rates). The photo is read **as soon as it's uploaded**.
 - 3-way match + exceptions: shortage, over-rate, duplicate, truck mismatch, item mismatch, excess, no PO, unknown vendor/item, low confidence.
@@ -80,7 +80,7 @@ flowchart LR
 - **Offline capture:** with no network, `/site` still opens (service worker) and records each entry (voice + challan photo + GPS) on the phone. On reconnect it uploads, Gemini Flash extracts it, the same rules make **drafts**, and Munshi reads them back in the next live session. Nothing recorded offline is posted without a yes.
 - **PM alerts with the app closed:** Web Push to the PM on every approval, deep-linked to the card; unanswered approvals are re-notified after 15 min and escalated to a backup approver after 45 min (Cloud Scheduler sweep).
 - **Material issue by voice:** "Ramesh mistri ko 30 bag cement diya" → read-back → yes → stock goes down (refused if more than in stock; undo writes a compensating row), so days-of-stock reflects real use.
-- **Daily bilingual site report** (English + Hindi/Tamil): numbers from the ledger, prose from Gemini Flash, and every number in the prose checked against the ledger before it is shown.
+- **Daily bilingual site report** (office language + the site's language): numbers from the ledger, prose from Gemini Flash, and every number in the prose checked against the ledger before it is shown.
 - **Site isolation and hardening:** every endpoint and the live event stream are scoped to the caller's site; single-use socket tickets; invite-only supervisor signup; Alembic migrations; CI with tests, type checks, dependency audits and a secret scan.
 - Ops Console: live action log (every tool call, rule, refused commit, human decision), per-turn latency chart with p50/p95, GRNs, stock, a demo noise generator with a mic dB meter, and a demo checklist.
 
@@ -89,7 +89,7 @@ flowchart LR
 - **Streaming analytics:** every action-log event goes Pub/Sub → BigQuery subscription → `munshi_raw.events` (no consumer code). The operational ledger is snapshotted into `munshi` with free load jobs, partitioned by day and clustered by site/vendor, with catalog descriptions on every column, and views for vendor scorecard, stock days left, approval history, eval accuracy, latency and cost per transaction.
 - **De-identification:** people's names, absent workers, truck plates and accounts are replaced by **Sensitive Data Protection** deterministic tokens before export (joins still work); GPS is coarsened. This is PII de-identification, not a PCI/PHI claim.
 - **Access control:** a Pune PM's analyst runs as `analyst-pnq`, which **row-level security** limits to Pune rows; raw transcripts are unreadable to analysts (authorized views only). Verified by impersonation.
-- **"Ask Munshi":** a second ADK agent (Gemini Flash) answers PM questions in Hindi or English only through guarded, read-only SQL on that governed data. The voice agent delegates history questions to it without blocking ("main check karta hoon…") and speaks the answer when it arrives. OpenTelemetry spans go to Cloud Trace.
+- **"Ask Munshi":** a second ADK agent (Gemini Flash) answers PM questions only through guarded, read-only SQL on that governed data. The voice agent delegates history questions to it without blocking ("main check karta hoon…") and speaks the answer when it arrives. OpenTelemetry spans go to Cloud Trace.
 
 | Measured | Result | Source |
 |---|---|---|

@@ -27,6 +27,20 @@ sys.path.insert(0, str(ROOT.parent / "backend"))
 from app.domain.numbers import final_digits, quantity_with_confidence  # noqa: E402
 from app.domain.rules import is_affirmative  # noqa: E402
 
+CLASS_TEXT = {
+    "harness_error": "the runner hit an exception",
+    "false_commit": "something wrong was posted",
+    "nothing_heard": "the whole entry produced no transcript and no tool call",
+    "numbers_asr": "speech recognition heard a different number than was said",
+    "numbers_model": "the transcript was right but the tool call carried a wrong number",
+    "numbers_other": "a wrong number where the transcript is too unclear to tell why",
+    "confirm_not_heard": "the read-back was correct but the spoken yes produced no transcript",
+    "confirm_misheard": "the yes was transcribed as something that is not a yes, so the guard correctly refused it",
+    "confirm_refused": "a real yes was refused by the guard (guard too strict)",
+    "confirm_no_commit": "the yes was heard but no commit was attempted",
+    "clarify_loop": "stuck asking clarifying questions until the round limit",
+}
+
 CASES = {json.loads(x)["id"]: json.loads(x) for f in ("cases.jsonl", "barge.jsonl")
          for x in (ROOT / "testset" / f).read_text().splitlines() if x and (ROOT / "testset" / f).exists()}
 
@@ -70,7 +84,7 @@ def classify(r: dict) -> str | None:  # type: ignore[type-arg]
 def main() -> None:
     runs = [Path(a) for a in sys.argv[1:]]
     rows = [dict(json.loads(x), _run=p.name) for p in runs for x in (p / "results.jsonl").read_text().splitlines() if x]
-    by = defaultdict(Counter)
+    by: dict[str, Counter[str]] = defaultdict(Counter)
     tot = Counter()
     examples: dict[str, list[str]] = defaultdict(list)
     for r in rows:
@@ -78,7 +92,7 @@ def main() -> None:
         if c is None:
             continue
         tot[c] += 1
-        by[(r["lang"], str(r["snr"]))][c] += 1
+        by[str(r["snr"])][c] += 1
         if len(examples[c]) < 3:
             heard = next((x.get("heard") for x in r.get("rounds", []) if x.get("heard")), "")
             examples[c].append(f"`{r['id']}` @ {r['snr']} dB ({r['_run']}): heard “{heard[:90]}”")
@@ -89,13 +103,11 @@ def main() -> None:
            f"{failed} of {len(rows)} runs did not commit the correct values.", "",
            "| Class | Count | Share of failures |", "|---|---|---|"]
     out += [f"| {c} | {n} | {100 * n / failed:.0f}% |" for c, n in tot.most_common()]
-    out += ["", "## By language × SNR", "", "| Lang | SNR | " + " | ".join(classes) + " |",
-            "|---|---|" + "---|" * len(classes)]
-    for (lang, snr), cnt in sorted(by.items()):
-        out.append(f"| {lang} | {snr} | " + " | ".join(str(cnt.get(c, 0)) for c in classes) + " |")
-    out += ["", "## Examples", ""]
-    for c in classes:
-        out += [f"**{c}**"] + [f"- {e}" for e in examples[c]] + [""]
+    out += ["", "## By noise level", "", "| SNR | " + " | ".join(classes) + " |", "|---|" + "---|" * len(classes)]
+    for snr, cnt in sorted(by.items()):
+        out.append(f"| {snr} | " + " | ".join(str(cnt.get(c, 0)) for c in classes) + " |")
+    out += ["", "## What each class means", ""]
+    out += [f"- **{c}**: {CLASS_TEXT.get(c, '')}" for c in classes] + [""]
     (ROOT.parent / "docs" / "failure-analysis.md").write_text("\n".join(out))
     print("\n".join(out[:14 + len(tot)]))
 

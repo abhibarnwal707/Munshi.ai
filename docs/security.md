@@ -40,7 +40,7 @@ What the prototype protects, how, and what it does **not** cover. Code reference
 
 ## Retention and consent
 - A daily job (`POST /api/maintenance/retention`, Cloud Scheduler) removes voice transcripts from GRN evidence after 90 days and deletes offline voice notes after 30 days. The posting, photo, GPS and the fact of a voice/tap confirmation stay as dispute evidence. Bucket lifecycle rules (`infra/retention.json`): offline audio and greeting clips 30 days, photos 3 years.
-- A data notice (what is recorded, why, how long; English with Hindi and Tamil summaries) is shown once per account per device; acceptance is written to the audit trail.
+- A data notice (what is recorded, why, how long, with short summaries in the site languages) is shown once per account per device; acceptance is written to the audit trail.
 
 ## Secrets and supply chain
 - Secrets live in Secret Manager (`munshi-auth-secret`, `munshi-db-url`, `munshi-demo-password`, `munshi-pm-code`, `munshi-demo-pin`, `munshi-dlp-key`, `munshi-cron-secret`, `munshi-vapid-*`) and the gitignored `backend/.env` for local development. No service-account keys exist.
