@@ -111,7 +111,7 @@ From [`docs/eval-report.md`](docs/eval-report.md) and `docs/progress.md`. Number
 | Trend (dev split, after read-back) | 88.0% (re-ask off) → 91.7% / 86.1% / 88.0% (re-ask variants): differences within noise at n=108; see `docs/progress.md` |
 | Not yet measured | real human voices (pilot pending), barge-in stop time on the fixed case set, competing talker: those runs were cut off when the project's billing account closed mid-run |
 | Challan vision (12 photos incl. blurred/rotated) | **12/12** challan no., qty, rate, truck (`eval/vision_eval.py`) |
-| Backend tests | **523 passing** (domain, ledger, site isolation, auth and quotas, confirmation guard (192 cases), offline queue, escalation, reconnect, analyst SQL guardrails); frontend resampler tests run in Node |
+| Backend tests | **525 passing** (domain, ledger, site isolation, auth and quotas, confirmation guard (192 cases), offline queue, escalation, reconnect, analyst SQL guardrails); frontend resampler tests run in Node |
 
 ## Run it
 
@@ -137,7 +137,7 @@ Auth uses Vertex AI with Application Default Credentials locally and the `munshi
 ## Integrations (built)
 - **Tally Prime / SAP:** `/pm` → Report → download posted GRNs as a Tally XML import (Receipt Note vouchers) or an SAP goods-receipt CSV (movement type 101), payment holds included. The formats follow the documented import layouts; they have not been tested against a live Tally or SAP system.
 - **WhatsApp fallback:** when a delivery needs approval, the supervisor's card opens WhatsApp with a pre-filled message to the site PM (reasons, rupees at risk, deep link to the card). No paid messaging API is needed.
-- **Explain why:** "kyon approval chahiye?" is answered from the rate contract, PO line, delivery instalment and site limits that decided it, with the source named (`explain_policy`).
+- **Explain why with Vertex AI Search:** "kyon approval chahiye?" is answered from the records that decided it (rate contract, PO line, delivery instalment, site limits), and Vertex AI Search finds the matching **clause** in the contract documents (one per vendor plus the site rules, generated from the same data as fictional samples) so Munshi can quote it with its document id. The decision never comes from search; search only finds the text that states the same rule.
 - **Looker Studio:** `/pm` → Report → "Open the dashboard in Looker Studio" creates a report over the 7 curated, de-identified BigQuery views (Linking API).
 - **Gemini Enterprise path:** Ask Munshi is packaged for Vertex AI Agent Engine (`infra/agent_engine.sh`, one deployment per site under its row-level-secured service account); registering it in Gemini Enterprise is a console step for a licensed admin.
 - **Verified costs:** model prices in `config/pricing.yaml` come from the Cloud Billing Catalog API (list prices, 2026-12-06); about ₹3.36 per completed voice entry on the test split.
@@ -146,7 +146,6 @@ Auth uses Vertex AI with Application Default Credentials locally and the `munshi
 - **Real voices:** the published accuracy uses Google TTS voices plus construction noise. The real-voice pilot runs on `/record` (30 ground-truth prompts, consented, own phones); its results will be published separately from the TTS numbers.
 - **Accuracy target:** 92.0% [89.1, 94.2] after read-back at 5–10 dB, below the 95% target; 0 false commits. The failures are confirmations and numbers lost in noise ([`docs/failure-analysis.md`](docs/failure-analysis.md)).
 - **Latency:** about 1.7 s of the 2.3 s p50 is the end-of-sentence wait, a deliberate 1 s pause supervisors asked for; the model itself responds in about 0.1 s.
-- **Vertex AI Search** over PDF contracts is not used; "explain why" reads the same contract data from the database.
 - One Cloud Run instance by design ([`docs/architecture.md`](docs/architecture.md)).
 
 All vendor documents in this repo are fictional samples marked "SAMPLE – NOT A REAL DOCUMENT".

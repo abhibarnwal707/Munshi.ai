@@ -324,7 +324,8 @@ def build_tools(st: SessionState) -> list[FunctionTool]:
     async def explain_policy(grn_no: int = 0) -> dict[str, Any]:
         """Explain WHY an entry needs PM approval, was blocked or is being re-asked ("kyon approval chahiye?",
         "rate kyun zyada hai?"), from the rate contract, PO line, delivery schedule and site limits that decided it.
-        grn_no=0 means the entry being discussed now. Say the reason and its source in one or two sentences."""
+        grn_no=0 means the entry being discussed now. Say the reason in one or two sentences and name its source;
+        if a reason has contract_clause, quote that clause briefly with its document id (e.g. RC-AMBUJA-2026)."""
         from sqlalchemy import select
 
         from app.domain import policy as pol
@@ -341,7 +342,14 @@ def build_tools(st: SessionState) -> list[FunctionTool]:
                 gid = int(drafts[-1]["draft_id"].split("-")[1]) if drafts else st.last_delivery_id
             if gid is None:
                 return {"ok": False, "code": "nothing_to_explain"}
-            return await pol.explain_grn(db, gid, policy().shortage_auto_accept_inr)
+            out = await pol.explain_grn(db, gid, policy().shortage_auto_accept_inr)
+        from app.services import contract_search
+
+        found = await contract_search.clauses_for(out.get("vendor"), [r["type"] for r in out.get("reasons", [])])
+        for r in out.get("reasons", []):
+            if r["type"] in found:  # the contract clause that says the same thing (Vertex AI Search)
+                r["contract_clause"] = found[r["type"]]
+        return out
 
     @logged(st)
     async def today_summary() -> dict[str, Any]:

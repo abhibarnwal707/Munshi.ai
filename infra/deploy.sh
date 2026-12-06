@@ -30,6 +30,6 @@ gcloud run deploy "${SERVICE}" --image "${IMAGE}" --region "${REGION}" --service
   --min-instances="${MIN}" --max-instances=1 --cpu=1 --memory=1Gi --no-cpu-throttling \
   --add-cloudsql-instances "${PROJECT_ID}:${REGION}:munshi-db" \
   --set-secrets "DATABASE_URL=munshi-db-url:latest,AUTH_SECRET=munshi-auth-secret:latest,DEMO_PASSWORD=munshi-demo-password:latest,PM_SIGNUP_CODE=munshi-pm-code:latest,DEMO_PIN=munshi-demo-pin:latest${EXTRA}" \
-  --update-env-vars "DEMO_MODE=true,GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${REGION},GOOGLE_GENAI_USE_VERTEXAI=true,PHOTO_STORE=gcs,PUBSUB_ENABLED=true,FIRESTORE_ENABLED=true,BIGQUERY_ENABLED=true,DLP_ENABLED=true,TRACING_ENABLED=true,ANALYST_SA_PUNE=analyst-pnq@${PROJECT_ID}.iam.gserviceaccount.com,ANALYST_SA_CHENNAI=analyst-maa@${PROJECT_ID}.iam.gserviceaccount.com"
+  --update-env-vars "DEMO_MODE=true,VERTEX_SEARCH_ENGINE=projects/${PROJECT_ID}/locations/global/collections/default_collection/engines/munshi-contracts-search,GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${REGION},GOOGLE_GENAI_USE_VERTEXAI=true,PHOTO_STORE=gcs,PUBSUB_ENABLED=true,FIRESTORE_ENABLED=true,BIGQUERY_ENABLED=true,DLP_ENABLED=true,TRACING_ENABLED=true,ANALYST_SA_PUNE=analyst-pnq@${PROJECT_ID}.iam.gserviceaccount.com,ANALYST_SA_CHENNAI=analyst-maa@${PROJECT_ID}.iam.gserviceaccount.com"
 
 gcloud run services describe "${SERVICE}" --region "${REGION}" --format='value(status.url)'

@@ -77,6 +77,7 @@ class Settings(BaseSettings):
     vapid_subject: str = "https://munshi.example"  # contact URL sent to push services (no personal email)
     escalate_remind_minutes: int = 15  # no PM decision -> re-notify
     escalate_backup_minutes: int = 45  # still none -> backup approver + tell the supervisor
+    vertex_search_engine: str = ""  # projects/<p>/locations/global/collections/default_collection/engines/<id>
     pilot_code: str = ""  # Secret Manager munshi-pilot-code: unlocks /record for the real-voice pilot (empty = off)
     cron_secret: str = ""  # Secret Manager munshi-cron-secret; Cloud Scheduler sends it (empty = cron endpoint off)
     # read-back finished PLAYING, no transcribed speech for this long -> ask "haan ya nahi?" (0 = off). 7 s covers
