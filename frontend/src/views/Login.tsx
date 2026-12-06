@@ -10,7 +10,7 @@ export default function Login() {
   const [params] = useSearchParams()
   const [mode, setMode] = useState<'login' | 'signup'>(params.get('mode') === 'signup' ? 'signup' : 'login')
   const [sites, setSites] = useState<Site[]>([])
-  const [f, setF] = useState({ name: '', email: '', password: '', role: 'supervisor', site: 'PNQ-B', pm_code: '' })
+  const [f, setF] = useState({ name: '', email: '', password: '', role: 'supervisor', site: 'PNQ-B', pm_code: '', invite_code: '' })
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -58,9 +58,12 @@ export default function Login() {
               ))}
             </div>
             {f.role === 'pm' && <input className={input} type="password" placeholder="Project manager code" value={f.pm_code} onChange={set('pm_code')} required />}
-            <select className={input} value={f.site} onChange={set('site')}>
-              {sites.map((s) => <option key={s.code} value={s.code}>{s.city} · {s.name.split('–')[1]?.trim() ?? s.name}</option>)}
-            </select>
+            {f.role === 'supervisor' && <input className={`${input} uppercase tracking-widest`} placeholder="Invite code from your PM" value={f.invite_code} onChange={set('invite_code')} autoCapitalize="characters" />}
+            {(f.role === 'pm' || !f.invite_code) && (
+              <select className={input} value={f.site} onChange={set('site')}>
+                {sites.map((s) => <option key={s.code} value={s.code}>{s.city} · {s.name.split('–')[1]?.trim() ?? s.name}</option>)}
+              </select>
+            )}
           </>
         )}
         {err && <div className="rounded-lg bg-bad/10 px-3 py-2 text-sm text-bad">{err}</div>}

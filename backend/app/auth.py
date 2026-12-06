@@ -2,7 +2,8 @@
 
 - Passwords: hashlib.scrypt with a per-user random salt; constant-time compare.
 - Tokens: base64url(payload).base64url(hmac) with user id, role and expiry. Secret from AUTH_SECRET (Cloud Run env).
-- WebSocket and SSE can't send headers from the browser, so they accept ?token= as well.
+- WebSocket and SSE can't send headers from the browser. They take a short-lived, single-use ?ticket= from
+  POST /api/ws-ticket instead, so long-lived bearer tokens never appear in URLs or request logs.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from app.config import get_settings
 from app.db.base import session_factory
 from app.domain.models import User
 
-ROLES = ("supervisor", "pm")
+ROLES = ("supervisor", "pm")  # self-signup roles; "admin" only via scripts/create_admin.py
 
 
 def hash_password(password: str) -> str:
@@ -75,7 +76,64 @@ def token_from_request(request: Request) -> str | None:
     h = request.headers.get("authorization", "")
     if h.lower().startswith("bearer "):
         return h[7:].strip()
-    return request.query_params.get("token")
+    return None
+
+
+# ---- single-use tickets for WebSocket / SSE (one Cloud Run instance, so in-memory is enough)
+TICKET_TTL_S = 30
+_tickets: dict[str, tuple[int, str, float, dict[str, Any]]] = {}
+
+
+def issue_ticket(user_id: int, purpose: str, **extra: Any) -> str:
+    now = time.time()
+    for k in [k for k, v in _tickets.items() if v[2] < now]:
+        _tickets.pop(k, None)
+    t = secrets.token_urlsafe(24)
+    _tickets[t] = (user_id, purpose, now + TICKET_TTL_S, extra)
+    return t
+
+
+async def redeem_ticket(ticket: str | None, purpose: str) -> tuple[User, dict[str, Any]] | None:
+    """Valid once, for TICKET_TTL_S seconds, for one purpose (live | events)."""
+    item = _tickets.pop(ticket or "", None)
+    if item is None:
+        return None
+    uid, p, exp, extra = item
+    if p != purpose or exp < time.time():
+        return None
+    async with session_factory()() as db:
+        u = (await db.execute(select(User).where(User.id == uid, User.active.is_(True)))).scalar_one_or_none()
+    return (u, extra) if u else None
+
+
+# ---- login throttling: failed attempts per IP and per email, with exponential back-off
+LOGIN_WINDOW_S = 15 * 60
+LOGIN_MAX_FAILS = 10
+_fails: dict[str, list[float]] = {}
+
+
+def login_wait_seconds(ip: str, email: str) -> int:
+    """0 if a login attempt may proceed, else seconds to wait."""
+    now = time.time()
+    wait = 0
+    for key in (f"ip:{ip}", f"em:{email}"):
+        hist = [t for t in _fails.get(key, []) if now - t < LOGIN_WINDOW_S]
+        _fails[key] = hist
+        over = len(hist) - LOGIN_MAX_FAILS + 1
+        if over > 0:
+            backoff = min(LOGIN_WINDOW_S, 30 * 2 ** (over - 1))
+            wait = max(wait, int(hist[-1] + backoff - now))
+    return max(0, wait)
+
+
+def record_login_failure(ip: str, email: str) -> None:
+    now = time.time()
+    for key in (f"ip:{ip}", f"em:{email}"):
+        _fails.setdefault(key, []).append(now)
+
+
+def clear_login_failures(email: str) -> None:
+    _fails.pop(f"em:{email}", None)
 
 
 async def user_from_token(token: str | None) -> User | None:

@@ -35,11 +35,26 @@ export function useEvents(onEvent: (e: BusEvent) => void, replay = 300) {
   cb.current = onEvent
   const [connected, setConnected] = useState(false)
   useEffect(() => {
-    const es = new EventSource(`/api/events?replay=${replay}&token=${encodeURIComponent(token())}`)
-    es.onopen = () => setConnected(true)
-    es.onerror = () => setConnected(false)
-    es.onmessage = (m) => cb.current(JSON.parse(m.data))
-    return () => es.close()
+    // tickets are single-use, so reconnect by hand with a fresh one (EventSource would retry the old URL)
+    let es: EventSource | null = null
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let first = true
+    const open = async () => {
+      try {
+        const { ticket } = await api<{ ticket: string }>('/api/ws-ticket', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ purpose: 'events' }) })
+        if (stopped) return
+        es = new EventSource(`/api/events?replay=${first ? replay : 0}&ticket=${encodeURIComponent(ticket)}`)
+        first = false
+        es.onopen = () => setConnected(true)
+        es.onmessage = (m) => cb.current(JSON.parse(m.data))
+        es.onerror = () => { setConnected(false); es?.close(); if (!stopped) timer = setTimeout(open, 3000) }
+      } catch {
+        if (!stopped) timer = setTimeout(open, 5000)
+      }
+    }
+    open()
+    return () => { stopped = true; clearTimeout(timer); es?.close() }
   }, [replay])
   return connected
 }

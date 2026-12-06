@@ -29,7 +29,7 @@ QTY = Numeric(14, 3)
 MONEY = Numeric(14, 2)
 
 
-SCHEMA_VERSION = "5-access"  # bump when tables change: the demo DB is rebuilt + reseeded on startup
+SCHEMA_VERSION = "6-invites"  # bump when tables change: the demo DB is rebuilt + reseeded on startup
 
 
 class Base(DeclarativeBase):
@@ -302,6 +302,18 @@ class Photo(Base):
     ext: Mapped[str] = mapped_column(String(8))
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     size: Mapped[int] = mapped_column(Integer)
+    gps: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)  # from EXIF, kept as evidence
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SiteInvite(Base):
+    """PM-issued code that lets a new supervisor join one site (self-signup to any site only in DEMO_MODE)."""
+    __tablename__ = "site_invites"
+    code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    site_id: Mapped[int] = mapped_column(ForeignKey("sites.id"))
+    created_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    uses_left: Mapped[int] = mapped_column(Integer, default=1)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

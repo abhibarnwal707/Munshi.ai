@@ -19,10 +19,16 @@ from app.access import event_visible, resolve_site, scope_for
 from app.auth import (
     ROLES,
     allow_signup,
+    clear_login_failures,
     current_user,
     hash_password,
+    issue_ticket,
+    login_wait_seconds,
     make_token,
+    record_login_failure,
+    redeem_ticket,
     require_role,
+    token_from_request,
     user_from_token,
     verify_password,
 )
@@ -39,6 +45,7 @@ from app.domain.models import (
     POSchedule,
     PurchaseOrder,
     Site,
+    SiteInvite,
     User,
     Vendor,
 )
@@ -92,6 +99,7 @@ class Signup(BaseModel):
     role: str = "supervisor"
     site: str = "PNQ-B"
     pm_code: str | None = None
+    invite_code: str | None = None
 
 
 class Login(BaseModel):
@@ -123,7 +131,21 @@ async def signup(body: Signup, request: Request) -> dict[str, Any]:
     async with session_factory()() as db:
         if (await db.execute(select(User).where(User.email == email))).scalar_one_or_none():
             raise HTTPException(409, "An account with this email already exists. Log in instead.")
-        site = await ledger.get_site(db, body.site)
+        invite = None
+        if body.role == "supervisor" and body.invite_code:
+            invite = await db.get(SiteInvite, body.invite_code.strip().upper())
+            exp = invite.expires_at if invite else None
+            if exp is not None and exp.tzinfo is None:
+                exp = exp.replace(tzinfo=UTC)
+            if invite is None or invite.uses_left < 1 or (exp is not None and exp < datetime.now(UTC)):
+                raise HTTPException(403, "This invite code is not valid. Ask your project manager for a new one.")
+            invite.uses_left -= 1
+            site = await db.get(Site, invite.site_id)
+            assert site is not None
+        elif body.role == "supervisor" and not get_settings().demo_mode:
+            raise HTTPException(403, "Supervisors join with an invite code from their project manager.")
+        else:
+            site = await ledger.get_site(db, body.site)
         u = User(name=" ".join(body.name.split())[:64], email=email, password_hash=hash_password(body.password),
                  role=body.role, site_id=site.id, language=site.language_pref)
         db.add(u)
@@ -134,14 +156,58 @@ async def signup(body: Signup, request: Request) -> dict[str, Any]:
 
 
 @router.post("/auth/login")
-async def login(body: Login) -> dict[str, Any]:
+async def login(body: Login, request: Request) -> dict[str, Any]:
+    ip = request.client.host if request.client else "?"
+    email = body.email.strip().lower()
+    wait = login_wait_seconds(ip, email)
+    if wait:
+        raise HTTPException(429, f"Too many wrong attempts. Try again in {max(1, round(wait / 60))} min.",
+                            headers={"Retry-After": str(wait)})
     async with session_factory()() as db:
-        u = (await db.execute(select(User).where(User.email == body.email.strip().lower(),
-                                                 User.active.is_(True)))).scalar_one_or_none()
+        u = (await db.execute(select(User).where(User.email == email, User.active.is_(True)))).scalar_one_or_none()
         if u is None or not verify_password(body.password, u.password_hash):
+            record_login_failure(ip, email)
             raise HTTPException(401, "Wrong email or password")
+        clear_login_failures(email)
         site = await db.get(Site, u.site_id) if u.site_id else None
         return _session(u, site.code if site else None)
+
+
+class TicketReq(BaseModel):
+    purpose: str = "live"
+    resume: str | None = None
+
+
+@router.post("/ws-ticket")
+async def ws_ticket(body: TicketReq, user: User = Depends(current_user)) -> dict[str, Any]:
+    """Short-lived (30 s), single-use ticket for /ws/live or /api/events, so bearer tokens stay out of URLs."""
+    if body.purpose not in ("live", "events"):
+        raise HTTPException(400, "purpose must be live or events")
+    extra = {"resume": body.resume} if body.resume else {}
+    return {"ticket": issue_ticket(user.id, body.purpose, **extra), "expires_in": 30}
+
+
+class InviteReq(BaseModel):
+    uses: int = 1
+    days: int = 7
+
+
+@router.post("/invites")
+async def create_invite(body: InviteReq, pm: User = Depends(require_role("pm", "admin"))) -> dict[str, Any]:
+    """A PM invites supervisors to their own site."""
+    import secrets as _s
+
+    if pm.site_id is None:
+        raise HTTPException(400, "no site")
+    uses, days = max(1, min(body.uses, 20)), max(1, min(body.days, 30))
+    code = "".join(_s.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8))
+    async with session_factory()() as db:
+        db.add(SiteInvite(code=code, site_id=pm.site_id, created_by_id=pm.id, uses_left=uses,
+                          expires_at=datetime.now(UTC) + timedelta(days=days)))
+        await ledger.audit(db, pm.site_id, pm.name, "invite_created", "site", pm.site_id,
+                           f"{pm.name} created a supervisor invite ({uses} use(s), {days} days)")
+        await db.commit()
+    return {"code": code, "uses": uses, "days": days}
 
 
 @router.get("/auth/me")
@@ -365,8 +431,9 @@ async def console_state(site: str | None = None, me: User = Depends(current_user
 
 
 @router.get("/events")
-async def events(request: Request, replay: int = 200, token: str | None = None) -> StreamingResponse:
-    me = await user_from_token(token or request.headers.get("authorization", "")[7:])
+async def events(request: Request, replay: int = 200, ticket: str | None = None) -> StreamingResponse:
+    redeemed = await redeem_ticket(ticket, "events") if ticket else None
+    me = redeemed[0] if redeemed else await user_from_token(token_from_request(request))
     if me is None:
         raise HTTPException(401, "login required")
     sc = await scope_for(me)

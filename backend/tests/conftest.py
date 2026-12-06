@@ -3,6 +3,8 @@ import os
 # Test-only credentials (never the real ones, which live in Secret Manager / backend/.env)
 os.environ["DEMO_PASSWORD"] = "test-demo-pw"
 os.environ["PM_SIGNUP_CODE"] = "test-pm-code"
+os.environ["DEMO_MODE"] = "false"  # never inherit backend/.env demo settings
+os.environ["DEMO_PIN"] = ""
 
 from app.config import get_settings  # noqa: E402
 
@@ -32,3 +34,13 @@ async def client(tmp_path: Path) -> AsyncIterator[httpx.AsyncClient]:
     await base.engine().dispose()
 
 
+
+
+@pytest.fixture(autouse=True)
+def _reset_auth_limits() -> None:
+    """In-memory rate-limit and ticket state must not leak between tests."""
+    from app import auth
+
+    auth._signups.clear()
+    auth._fails.clear()
+    auth._tickets.clear()

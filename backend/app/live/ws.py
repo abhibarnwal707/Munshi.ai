@@ -31,7 +31,7 @@ from app.agent.munshi import build_agent, run_config
 from app.agent.prompts import session_start_event
 from app.agent.state import SESSIONS, SessionState
 from app.agent.tools import policy
-from app.auth import user_from_token
+from app.auth import redeem_ticket
 from app.config import get_settings
 from app.db.base import session_factory
 from app.domain import ledger
@@ -47,10 +47,11 @@ _sessions = InMemorySessionService()
 
 @router.websocket("/ws/live")
 async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, ptt: bool = False,
-               greet: bool = True, token: str | None = None) -> None:
+               greet: bool = True, ticket: str | None = None) -> None:
     await ws.accept()
     s = get_settings()
-    who = await user_from_token(token)
+    redeemed = await redeem_ticket(ticket, "live")
+    who, ticket_extra = redeemed if redeemed else (None, {})
     if who is None:
         await ws.send_text(json.dumps({"type": "error", "code": "auth_required", "message": "Please log in again."}))
         await ws.close(code=4401)

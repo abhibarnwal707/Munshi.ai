@@ -34,6 +34,47 @@ def sniff(data: bytes) -> tuple[str, str]:
     raise BadImage("only JPEG, PNG, WebP or HEIC photos are accepted")
 
 
+def _gps(exif: Any) -> dict[str, float] | None:
+    try:
+        g = exif.get_ifd(0x8825)  # GPSInfo
+        if not g or 2 not in g or 4 not in g:
+            return None
+
+        def deg(v: Any, ref: str) -> float:
+            d = float(v[0]) + float(v[1]) / 60 + float(v[2]) / 3600
+            return round(-d if ref in ("S", "W") else d, 6)
+
+        return {"lat": deg(g[2], g.get(1, "N")), "lng": deg(g[4], g.get(3, "E"))}
+    except Exception:
+        return None
+
+
+def clean_image(data: bytes, mime: str) -> tuple[bytes, dict[str, float] | None]:
+    """Strip EXIF/metadata (phone model, timestamps, owner) by re-encoding; keep GPS separately as evidence.
+    The image is rotated upright first, since dropping EXIF also drops the orientation flag. HEIC is kept as is
+    (Pillow can't decode it without an extra plugin)."""
+    if mime == "image/heic":
+        return data, None
+    import io
+
+    from PIL import Image, ImageOps
+
+    try:
+        im = Image.open(io.BytesIO(data))
+        gps = _gps(im.getexif())
+        im = ImageOps.exif_transpose(im)
+        out = io.BytesIO()
+        if mime == "image/jpeg":
+            im.convert("RGB").save(out, "JPEG", quality=90, optimize=True)
+        elif mime == "image/png":
+            im.save(out, "PNG", optimize=True)
+        else:
+            im.save(out, "WEBP", quality=90)
+        return out.getvalue(), gps
+    except Exception as e:  # corrupted file that still had valid magic bytes
+        raise BadImage("the photo could not be read") from e
+
+
 def new_photo_id() -> str:
     return "P-" + secrets.token_urlsafe(16)
 
@@ -41,7 +82,9 @@ def new_photo_id() -> str:
 async def save_photo(data: bytes, content_type: str = "", *, site_id: int | None = None,
                      uploaded_by_id: int | None = None, kind: str = "challan") -> str:
     s = get_settings()
+    raw = data  # hash the original bytes, so re-uploading the same file is detectable
     mime, ext = sniff(data)
+    data, gps = clean_image(data, mime)
     pid = new_photo_id()
     if s.photo_store == "gcs":
         from google.cloud import storage
@@ -56,8 +99,8 @@ async def save_photo(data: bytes, content_type: str = "", *, site_id: int | None
         d.mkdir(parents=True, exist_ok=True)
         (d / f"{pid}{ext}").write_bytes(data)
     async with session_factory()() as db:
-        db.add(Photo(id=pid, site_id=site_id, uploaded_by_id=uploaded_by_id, kind=kind, mime=mime, ext=ext,
-                     sha256=hashlib.sha256(data).hexdigest(), size=len(data)))
+        db.add(Photo(id=pid, site_id=site_id, uploaded_by_id=uploaded_by_id, kind=kind, mime=mime, ext=ext, gps=gps,
+                     sha256=hashlib.sha256(raw).hexdigest(), size=len(data)))
         await db.commit()
     return pid
 

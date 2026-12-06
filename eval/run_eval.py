@@ -68,6 +68,23 @@ def login(port: int, email: str) -> str:
     return str(json.loads(urllib.request.urlopen(req, timeout=30).read())["token"])
 
 
+def _env_file(key: str) -> str:
+    """Read a value from backend/.env (gitignored) so secrets never need to be typed or committed."""
+    p = Path(__file__).resolve().parents[1] / "backend" / ".env"
+    for line in p.read_text().splitlines() if p.exists() else []:
+        if line.startswith(key + "="):
+            return line.split("=", 1)[1].strip()
+    return ""
+
+
+def ws_ticket(port: int, email: str) -> str:
+    """Single-use 30 s ticket for /ws/live (bearer tokens never go in URLs)."""
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/ws-ticket", data=b'{"purpose":"live"}',
+                                 headers={"Content-Type": "application/json",
+                                          "Authorization": f"Bearer {login(port, email)}"})
+    return str(json.loads(urllib.request.urlopen(req, timeout=30).read())["ticket"])
+
+
 def reset(port: int, pin: str) -> None:
     tok = login(port, "anita@munshi.demo")
     req = urllib.request.Request(f"http://127.0.0.1:{port}/api/demo/reset", data=json.dumps({"pin": pin}).encode(),
@@ -101,7 +118,7 @@ def check_attendance(rb: dict[str, Any], truth: dict[str, Any]) -> dict[str, boo
 
 async def run_job(case: dict[str, Any], snr: float | None, port: int, bank: np.ndarray, seed: int) -> dict[str, Any]:
     email = "senthil@munshi.demo" if case["site"] == "MAA-C" else "ramesh@munshi.demo"
-    url = f"ws://127.0.0.1:{port}/ws/live?greet=false&token={await asyncio.to_thread(login, port, email)}"
+    url = f"ws://127.0.0.1:{port}/ws/live?greet=false&ticket={await asyncio.to_thread(ws_ticket, port, email)}"
     rec: dict[str, Any] = {"id": case["id"], "lang": case["lang"], "intent": case["intent"], "variant": case["variant"],
                            "source": case.get("source", "tts"), "speaker": case.get("speaker"),
                            "snr": "clean" if snr is None else snr, "rounds": [], "latencies_ms": [],
@@ -240,7 +257,7 @@ async def main() -> None:
     ap.add_argument("--snr", default=None, help="comma list, e.g. clean,20,10,5,0")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--port", type=int, default=8101)
-    ap.add_argument("--pin", default=os.getenv("DEMO_PIN", "1027"))
+    ap.add_argument("--pin", default=os.getenv("DEMO_PIN") or _env_file("DEMO_PIN"))
     ap.add_argument("--label", default="")
     ap.add_argument("--cases", default=str(ROOT / "testset" / "cases.jsonl"), help="cases file (e.g. cases_real.jsonl)")
     a = ap.parse_args()

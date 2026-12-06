@@ -59,7 +59,8 @@ async def _signup(c: httpx.AsyncClient, email: str, role: str = "supervisor", co
                                                   "role": role, "site": "PNQ-B", "pm_code": code})
 
 
-async def test_signup_login_me(client: httpx.AsyncClient) -> None:
+async def test_signup_login_me(client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "demo_mode", True)  # open supervisor self-signup is a demo-mode feature
     r = await _signup(client, "Asha@Site.in")
     assert r.status_code == 200 and r.json()["user"]["role"] == "supervisor"
     assert (await _signup(client, "asha@site.in")).status_code == 409

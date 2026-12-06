@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { CameraOverlay } from '../components/Camera'
 import { ReadbackCard, type Card } from '../components/ReadbackCard'
 import { api, uploadPhoto, fmtMs, latencyTone } from '../lib/api'
-import { getSession, logout, token } from '../lib/auth'
+import { getSession, logout } from '../lib/auth'
 import { feedback } from '../lib/feedback'
 import { LiveClient, type LiveMsg, type Status } from '../lib/live'
 
@@ -155,7 +155,7 @@ export default function Site() {
     client.current = c
     try {
       setNotice(null)
-      await c.start({ site, ptt, mic, token: token() })
+      await c.start({ site, ptt, mic })
       navigator.geolocation?.getCurrentPosition((p) => c.json({ type: 'geo', lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }), () => {}, { timeout: 8000 })
     } catch (e) {
       setStatus('error')

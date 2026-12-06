@@ -1,4 +1,5 @@
 // Browser <-> /ws/live client: 16 kHz mic capture, 24 kHz playback, barge-in flush, client-side latency.
+import { api } from './api'
 export type LiveMsg = Record<string, any> & { type: string }
 export type Status = 'idle' | 'connecting' | 'ready' | 'reconnecting' | 'closed' | 'error'
 
@@ -17,7 +18,7 @@ export class LiveClient {
   private playNode: AudioWorkletNode | null = null
   private stream: MediaStream | null = null
   private closedByUser = false
-  private opts = { site: 'PNQ-B', ptt: false, mic: true, token: '' }
+  private opts = { site: 'PNQ-B', ptt: false, mic: true }
   // client VAD for latency (end of user speech -> first agent audio byte)
   private noiseFloor = 0.01
   private speechFrames = 0
@@ -76,9 +77,19 @@ export class LiveClient {
   pttDown() { this.pttHeld = true; this.flush(); this.json({ type: 'activity_start' }) }
   pttUp() { this.pttHeld = false; this.lastVoiceAt = performance.now(); this.userSpoke = true; this.awaitingFirstAudio = true; this.json({ type: 'activity_end' }) }
 
-  private connect() {
+  private async connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-    const q = new URLSearchParams({ site: this.opts.site, ptt: String(this.opts.ptt), token: this.opts.token })
+    let ticket: string
+    try {
+      // single-use 30 s ticket: the long-lived login token never goes into a URL
+      ticket = (await api<{ ticket: string }>('/api/ws-ticket', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ purpose: 'live' }) })).ticket
+    } catch {
+      this.h.onStatus('reconnecting')
+      setTimeout(() => !this.closedByUser && this.connect(), 2000)
+      return
+    }
+    if (this.closedByUser) return
+    const q = new URLSearchParams({ site: this.opts.site, ptt: String(this.opts.ptt), ticket })
     const ws = new WebSocket(`${proto}://${location.host}/ws/live?${q}`)
     ws.binaryType = 'arraybuffer'
     this.ws = ws

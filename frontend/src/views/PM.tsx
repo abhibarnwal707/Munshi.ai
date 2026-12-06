@@ -14,6 +14,11 @@ const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString([], { 
 export default function PM() {
   const me = getSession()!.user
   const [tab, setTab] = useState<'pending' | 'history' | 'ask'>('pending')
+  const [invite, setInvite] = useState<string | null>(null)
+  async function makeInvite() {
+    try { setInvite((await api<{ code: string }>('/api/invites', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uses: 1, days: 7 }) })).code) }
+    catch (e) { setInvite(`error: ${(e as Error).message}`) }
+  }
   const [q, setQ] = useState('')
   const [chat, setChat] = useState<{ q: string; a?: any; err?: string }[]>([])
   const [asking, setAsking] = useState(false)
@@ -60,8 +65,12 @@ export default function PM() {
             <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-saffron">AI Munshi · Approvals</div>
             <div className="text-lg font-bold">{me.name}</div>
           </div>
-          <button className="text-xs text-white/70" onClick={logout}>log out</button>
+          <div className="flex items-center gap-3">
+            <button className="rounded-lg bg-white/10 px-2 py-1 text-xs font-semibold" onClick={makeInvite}>+ Invite supervisor</button>
+            <button className="text-xs text-white/70" onClick={logout}>log out</button>
+          </div>
         </div>
+        {invite && <div className="mt-2 rounded-lg bg-white/10 px-3 py-2 text-sm">Invite code (1 use, 7 days): <b className="font-mono tracking-widest">{invite}</b> <button className="ml-2 text-xs text-white/60" onClick={() => setInvite(null)}>✕</button></div>}
         <div className="mt-3 flex">
           {(['pending', 'history', 'ask'] as const).map((t) => (
             <button key={t} onClick={() => setTab(t)}

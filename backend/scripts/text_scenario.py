@@ -75,7 +75,11 @@ def login(ws_url: str, email: str, password: str = "") -> str:
     base = ws_url.replace("wss://", "https://").replace("ws://", "http://").replace("/ws/live", "")
     req = urllib.request.Request(f"{base}/api/auth/login", data=json.dumps({"email": email, "password": password}).encode(),
                                  headers={"Content-Type": "application/json"})
-    return str(json.loads(urllib.request.urlopen(req).read())["token"])
+    tok = str(json.loads(urllib.request.urlopen(req).read())["token"])
+    # exchange the bearer token for a single-use /ws/live ticket
+    req = urllib.request.Request(f"{base}/api/ws-ticket", data=b'{"purpose":"live"}',
+                                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {tok}"})
+    return str(json.loads(urllib.request.urlopen(req).read())["ticket"])
 
 
 async def run(url: str, name: str) -> bool:
@@ -87,7 +91,7 @@ async def run(url: str, name: str) -> bool:
     token = login(url, email)
     grns: list[int] = []
     ended = None
-    async with websockets.connect(f"{url}?greet=false&token={token}", max_size=None) as ws:
+    async with websockets.connect(f"{url}?greet=false&ticket={token}", max_size=None) as ws:
         ready = json.loads(await ws.recv())
         print(f"== {name} session={ready.get('session_id')} model={ready.get('model')}")
         if sc.get("photo"):
