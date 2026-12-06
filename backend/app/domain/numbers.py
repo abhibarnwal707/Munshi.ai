@@ -343,17 +343,17 @@ def extract_numbers(text: str) -> list[NumberMention]:
                 frac_bonus = Decimal(0)
                 i += 1
                 continue
-            if k == "hundred" and not consumed:
-                current, consumed = Decimal(100), True
+            if k == "hundred" and not consumed:  # "sau" alone = 100; "sava sau" = 125, "paune sau" = 75
+                current, frac_bonus, consumed = (Decimal(1) + frac_bonus) * 100, Decimal(0), True
                 i += 1
                 continue
             if k == "thousand":
-                total += ((current + frac_bonus) if consumed else Decimal(1)) * 1000
+                total += ((current + frac_bonus) if consumed else Decimal(1) + frac_bonus) * 1000
                 current, frac_bonus, consumed = Decimal(0), Decimal(0), True
                 i += 1
                 continue
             if k == "lakh":
-                total += ((current + frac_bonus) if consumed else Decimal(1)) * 100000
+                total += ((current + frac_bonus) if consumed else Decimal(1) + frac_bonus) * 100000
                 current, frac_bonus, consumed = Decimal(0), Decimal(0), True
                 i += 1
                 continue
@@ -425,6 +425,17 @@ def _challan_sequences(toks: list[str]) -> list[tuple[str, int, int]]:
         else:
             j += 1
     return out
+
+
+_APPROX = re.compile(
+    r"\b(aas\s*paas|aaspaas|lagbhag|lag\s*bhag|karib|kareeb|qareeb|takreeban|taqriban|andaazan|andazan|"
+    r"around|approx\w*|about|roughly|nearly|sumaar|sumar|kitta\s*thatta|kittathatta|ish)\b"
+    r"|आस\s*पास|लगभग|करीब|क़रीब|तकरीबन|अंदाज़न|सुमार்|சுமார்|கிட்டத்தட்ட", re.IGNORECASE)
+
+
+def is_approximate(text: str | None) -> bool:
+    """'chaar sau ke aas paas', 'lagbhag 400', 'sumaar 250': an estimate, never a number to post."""
+    return bool(text and _APPROX.search(text))
 
 
 def mentions_multiple_entries(text: str) -> bool:

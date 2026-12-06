@@ -17,7 +17,7 @@ from enum import IntEnum, StrEnum
 from typing import Any
 
 from app.domain.matching import MatchOutcome, normalise_plate
-from app.domain.numbers import confusable_partners, final_digits, quantity_with_confidence
+from app.domain.numbers import confusable_partners, final_digits, is_approximate, quantity_with_confidence
 
 
 class NextAction(IntEnum):
@@ -265,6 +265,8 @@ def rule_low_confidence(inp: RuleInput) -> list[RuleResult]:
             tq == spoken or (inp.qty is not None and any(tq * f == inp.qty for f in (1, 50, 100, 1000))))
         if confident and tq is not None and spoken is not None and not same and not inp.qty_confirmed:
             low("qty", "transcript_disagrees", transcript_qty=_num(tq), tool_qty=_num(spoken))
+        if is_approximate(inp.transcript) and not inp.qty_confirmed:
+            low("qty", "approximate", transcript_qty=_num(tq) if tq is not None else None)  # "400 ke aas paas"
         td = final_digits(inp.transcript)
         if td and inp.challan_no and td != inp.challan_no and not inp.challan_confirmed \
                 and len(td) >= 3:
