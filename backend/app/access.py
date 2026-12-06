@@ -64,6 +64,20 @@ async def resolve_site(user: User, code: str | None) -> Site:
     return site
 
 
+async def escalated_to(user: User) -> set[int]:
+    """Approval ids escalated to this user as a site's backup approver (they see and decide only those)."""
+    from app.domain.models import Approval
+
+    if user.role != "pm":
+        return set()
+    async with session_factory()() as db:
+        site_ids = [s.id for s in (await db.execute(select(Site).where(Site.backup_approver_id == user.id))).scalars()]
+        if not site_ids:
+            return set()
+        q = select(Approval.id).where(Approval.site_id.in_(site_ids), Approval.escalation_stage >= 2)
+        return set((await db.execute(q)).scalars())
+
+
 def event_visible(evt: dict[str, Any], sc: Scope) -> bool:
     """SSE filter: an event is delivered only to callers allowed to see its site."""
     if evt.get("kind") in GLOBAL_KINDS:

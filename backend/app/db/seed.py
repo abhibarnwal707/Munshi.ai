@@ -295,6 +295,10 @@ async def seed(db: AsyncSession) -> None:
                 cat, amt = R.choice([("tea", 300), ("food", 650), ("transport", 400), ("tools", 850), ("repairs", 1200)])
                 db.add(CashLedger(site_id=sites[code].id, amount=-D(amt), category=cat, note="", session_id="seed",
                                   created_by=supervisors[code][d % 2], created_at=_dt(day, 13)))
+    # backup approvers for escalation: each site's PM covers the other site
+    pms = {u.site_id: u for u in (await db.execute(select(User).where(User.role == "pm"))).scalars()}
+    sites["PNQ-B"].backup_approver_id = pms[sites["MAA-C"].id].id if sites["MAA-C"].id in pms else None
+    sites["MAA-C"].backup_approver_id = pms[sites["PNQ-B"].id].id if sites["PNQ-B"].id in pms else None
     await db.commit()
 
 

@@ -15,7 +15,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import desc, func, select
 
-from app.access import event_visible, resolve_site, scope_for
+from app.access import escalated_to, event_visible, resolve_site, scope_for
 from app.auth import (
     ROLES,
     allow_signup,
@@ -405,12 +405,63 @@ async def daily_report_cron(request: Request) -> dict[str, Any]:
     return {"ok": True, "reports": out}
 
 
+@router.get("/push/vapid-key")
+async def vapid_key(_: User = Depends(current_user)) -> dict[str, Any]:
+    from app.services import push
+
+    return {"enabled": push.enabled(), "key": get_settings().vapid_public_key or None}
+
+
+class PushSub(BaseModel):
+    endpoint: str
+    keys: dict[str, str]
+
+
+@router.post("/push/subscribe")
+async def push_subscribe(body: PushSub, me: User = Depends(require_role("pm", "admin"))) -> dict[str, Any]:
+    from app.domain.models import PushSubscription
+
+    if not body.endpoint.startswith("https://") or len(body.endpoint) > 512:
+        raise HTTPException(400, "bad endpoint")
+    async with session_factory()() as db:
+        old = (await db.execute(select(PushSubscription).where(PushSubscription.endpoint == body.endpoint))
+               ).scalar_one_or_none()
+        if old is None:
+            db.add(PushSubscription(user_id=me.id, endpoint=body.endpoint, p256dh=body.keys.get("p256dh", "")[:128],
+                                    auth=body.keys.get("auth", "")[:64]))
+        else:
+            old.user_id = me.id
+        await db.commit()
+    return {"ok": True}
+
+
+@router.post("/approvals/escalation-sweep")
+async def escalation_sweep(request: Request) -> dict[str, Any]:
+    """Cloud Scheduler every 5 min: remind, then escalate undecided approvals. X-Cron-Secret header."""
+    import hmac
+
+    secret = get_settings().cron_secret
+    if not secret or not hmac.compare_digest(request.headers.get("x-cron-secret", "").encode(), secret.encode()):
+        raise HTTPException(403)
+    return {"ok": True, "actions": await approvals.escalation_sweep()}
+
+
+async def _photo_of_escalated(me: User, pid: str) -> bool:
+    ids = await escalated_to(me)
+    if not ids:
+        return False
+    async with session_factory()() as db:
+        n = (await db.execute(select(func.count(Approval.id)).join(GRN, Approval.grn_id == GRN.id)
+                              .where(Approval.id.in_(ids), GRN.photo_id == pid))).scalar_one()
+    return bool(n)
+
+
 @router.get("/photos/{pid}")
 async def get_photo(pid: str, me: User = Depends(current_user)) -> Response:
     meta = await photos.photo_meta(pid)
     if meta is None:
         raise HTTPException(404)
-    if not (await scope_for(me)).has_site_id(meta.site_id):
+    if not (await scope_for(me)).has_site_id(meta.site_id) and not await _photo_of_escalated(me, pid):
         raise HTTPException(403, "you don't have access to this photo")
     try:
         data, mime = await photos.load_photo(pid)
@@ -451,7 +502,9 @@ async def list_approvals(site: str | None = None, status: str = "all", limit: in
             q = q.where(Approval.status.in_(["approved", "rejected"]))
         else:
             q = q.where(Approval.status != "void")
-        q = q.where(Approval.site_id == st.id)
+        extra = await escalated_to(me) if site is None else set()  # escalated to me as backup approver
+        q = q.where((Approval.site_id == st.id) | (Approval.id.in_(extra))) if extra else \
+            q.where(Approval.site_id == st.id)
         out = []
         for ap in (await db.execute(q.order_by(desc(Approval.requested_at)).limit(limit))).scalars():
             g = await db.get(GRN, ap.grn_id)
@@ -479,7 +532,7 @@ async def decide(approval_id: int, body: Decision, pm: User = Depends(require_ro
         ap = await db.get(Approval, approval_id)
     if ap is None:
         raise HTTPException(404, "unknown approval")
-    if not (await scope_for(pm)).has_site_id(ap.site_id):
+    if not (await scope_for(pm)).has_site_id(ap.site_id) and approval_id not in await escalated_to(pm):
         raise HTTPException(403, "this approval belongs to another site")
     # the decider is the logged-in PM, never a name sent by the client
     r = await approvals.decide(approval_id, body.decision, pm.name, body.note, by_id=pm.id)

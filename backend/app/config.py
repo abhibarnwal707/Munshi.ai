@@ -72,6 +72,11 @@ class Settings(BaseSettings):
     quota_global_tokens_per_day: int = 5_000_000  # whole project
     session_max_minutes: int = 10
     idle_timeout_seconds: int = 90  # no user speech -> close the live session
+    vapid_public_key: str = ""  # Web Push (base64url, uncompressed P-256); Secret Manager munshi-vapid-*
+    vapid_private_key: str = ""
+    vapid_subject: str = "https://munshi.example"  # contact URL sent to push services (no personal email)
+    escalate_remind_minutes: int = 15  # no PM decision -> re-notify
+    escalate_backup_minutes: int = 45  # still none -> backup approver + tell the supervisor
     cron_secret: str = ""  # Secret Manager munshi-cron-secret; Cloud Scheduler sends it (empty = cron endpoint off)
     confirm_reask_seconds: float = 4.0  # read-back done, no speech for this long -> ask "haan ya nahi?" (0 = off)
     confirm_reask_max: int = 2  # re-asks per read-back

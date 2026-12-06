@@ -3,6 +3,7 @@ import { getSession, logout } from '../lib/auth'
 import { api, useEvents, type BusEvent } from '../lib/api'
 import { feedback } from '../lib/feedback'
 import { DailyReport } from '../components/DailyReport'
+import { enablePush, pushState, type PushState } from '../lib/push'
 
 type Ap = Record<string, any>
 const REASON: Record<string, { label: string; icon: string }> = {
@@ -24,6 +25,10 @@ export default function PM() {
   const [chat, setChat] = useState<{ q: string; a?: any; err?: string }[]>([])
   const [asking, setAsking] = useState(false)
   const [items, setItems] = useState<Ap[]>([])
+  const [alerts, setAlerts] = useState<PushState>('off')
+  const focusId = Number(new URLSearchParams(location.search).get('approval')) || null // deep link from a push
+  useEffect(() => { pushState().then(setAlerts).catch(() => setAlerts('unsupported')) }, [])
+  useEffect(() => { if (focusId) setTimeout(() => document.getElementById(`ap-${focusId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 600) }, [focusId, items.length])
   const [notes, setNotes] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState<number | null>(null)
   const [zoom, setZoom] = useState<string | null>(null)
@@ -67,6 +72,12 @@ export default function PM() {
             <div className="text-lg font-bold">{me.name}</div>
           </div>
           <div className="flex items-center gap-3">
+            {alerts !== 'on' && alerts !== 'unsupported' && (
+              <button className="rounded-lg bg-saffron px-2 py-1 text-xs font-bold text-ink" title="Get approval alerts with the app closed"
+                onClick={async () => { try { setAlerts(await enablePush()) } catch { setAlerts('off') } }}>
+                {alerts === 'denied' ? '🔕 Alerts blocked' : alerts === 'server_off' ? '🔕 Alerts not set up' : '🔔 Enable alerts'}
+              </button>
+            )}
             <button className="rounded-lg bg-white/10 px-2 py-1 text-xs font-semibold" onClick={makeInvite}>+ Invite supervisor</button>
             <button className="text-xs text-white/70" onClick={logout}>log out</button>
           </div>
@@ -86,7 +97,7 @@ export default function PM() {
         <div className="space-y-4 p-3">
           {pending.length === 0 && <div className="rounded-xl bg-card p-8 text-center text-muted"><div className="text-4xl">✅</div>No pending exceptions</div>}
           {pending.map((a) => (
-            <div key={a.approval_id} className="slide-in overflow-hidden rounded-2xl bg-card shadow-md">
+            <div key={a.approval_id} id={`ap-${a.approval_id}`} className={`slide-in overflow-hidden rounded-2xl bg-card shadow-md ${focusId === a.approval_id ? 'ring-4 ring-saffron' : ''}`}>
               <div className="border-l-8 border-saffron bg-saffron/10 p-4">
                 <div className="flex flex-wrap gap-2">
                   {a.approval.reasons.map((r: string) => (

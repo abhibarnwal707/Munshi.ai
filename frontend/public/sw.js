@@ -1,6 +1,6 @@
 // App-shell service worker: /site opens with no network. API calls, the live socket and SSE are never cached
 // (entries recorded offline go to IndexedDB and are uploaded by the page when the network returns).
-const CACHE = 'munshi-shell-v1'
+const CACHE = 'munshi-shell-v2'
 const SHELL = ['/', '/site', '/manifest.webmanifest', '/favicon.svg', '/icons/icon-192.png', '/icons/icon-512.png',
   '/worklets/capture.js', '/worklets/playback.js']
 
@@ -31,4 +31,24 @@ self.addEventListener('fetch', (e) => {
       return r
     })))
   }
+})
+
+// ---- Web Push: approval alerts reach the PM with the tab closed or the phone locked (NEXT_PHASE 3.2)
+self.addEventListener('push', (e) => {
+  let d = {}
+  try { d = e.data ? e.data.json() : {} } catch { d = { title: 'AI Munshi', body: e.data ? e.data.text() : '' } }
+  e.waitUntil(self.registration.showNotification(d.title || 'AI Munshi', {
+    body: d.body || '', icon: '/icons/icon-192.png', badge: '/icons/icon-192.png',
+    tag: d.approval_id ? `approval-${d.approval_id}` : undefined, renotify: true, requireInteraction: true,
+    data: { url: d.url || '/pm' },
+  }))
+})
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close()
+  const url = (e.notification.data && e.notification.data.url) || '/pm'
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
+    for (const w of wins) if (new URL(w.url).pathname.startsWith('/pm') && 'focus' in w) { w.navigate(url); return w.focus() }
+    return self.clients.openWindow(url)
+  }))
 })

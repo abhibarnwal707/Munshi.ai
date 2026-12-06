@@ -25,6 +25,7 @@ dependencies = [
   "opentelemetry-sdk>=1.45.2",
   "opentelemetry-exporter-gcp-trace>=1.15.0",
   "alembic>=1.20.1",
+  "pywebpush>=2.5.0",
 ]
 
 [dependency-groups]

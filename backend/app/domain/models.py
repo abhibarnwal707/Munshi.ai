@@ -40,7 +40,7 @@ QTY = Numeric(14, 3)
 MONEY = Numeric(14, 2)
 
 
-SCHEMA_VERSION = "10-offline"  # bump when tables change: the demo DB is rebuilt + reseeded on startup
+SCHEMA_VERSION = "11-push"  # bump when tables change: the demo DB is rebuilt + reseeded on startup
 
 
 class Base(DeclarativeBase):
@@ -56,6 +56,8 @@ class Site(Base):
     address: Mapped[str] = mapped_column(String(256), default="")
     language_pref: Mapped[str] = mapped_column(String(8))  # hi | ta | en
     timezone: Mapped[str] = mapped_column(String(40), default="Asia/Kolkata", server_default="Asia/Kolkata")
+    backup_approver_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", use_alter=True,
+                                                                      name="fk_sites_backup_approver"), nullable=True)
     lat: Mapped[float | None] = mapped_column(nullable=True)
     lng: Mapped[float | None] = mapped_column(nullable=True)
 
@@ -279,6 +281,8 @@ class Approval(Base):
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    escalation_stage: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # 0 new, 1 reminded, 2 backup
+    last_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class AuditEvent(Base):
@@ -354,6 +358,17 @@ class OfflineEntry(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     __table_args__ = (UniqueConstraint("user_id", "client_id", name="uq_offline_user_client"),)
+
+
+class PushSubscription(Base):
+    """A browser Web Push subscription (VAPID) for a PM, so approval alerts arrive with the tab closed."""
+    __tablename__ = "push_subscriptions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    endpoint: Mapped[str] = mapped_column(String(512), unique=True)
+    p256dh: Mapped[str] = mapped_column(String(128))
+    auth: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Counter(Base):
