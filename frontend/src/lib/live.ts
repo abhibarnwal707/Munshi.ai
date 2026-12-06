@@ -48,6 +48,8 @@ export class LiveClient {
     }
     this.playNode.connect(this.play.destination)
     if (this.opts.mic) await this.startMic()
+    await this.keepAwake()
+    document.addEventListener('visibilitychange', this.onVisible)
     this.connect()
   }
 
@@ -162,7 +164,17 @@ export class LiveClient {
   json(o: object) { if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(o)) }
   sendText(text: string) { this.markTextTurn(); this.json({ type: 'text', text }) }
 
+  // Screen Wake Lock: Android sleeps the screen mid-entry and the mic dies with it.
+  private wakeLock: { release(): Promise<void> } | null = null
+  private async keepAwake() {
+    try { this.wakeLock = await (navigator as any).wakeLock?.request('screen') ?? null } catch { this.wakeLock = null }
+  }
+  private onVisible = () => { if (document.visibilityState === 'visible' && !this.closedByUser) this.keepAwake() }
+
   async stop() {
+    document.removeEventListener('visibilitychange', this.onVisible)
+    await this.wakeLock?.release().catch(() => {})
+    this.wakeLock = null
     this.closedByUser = true
     this.ws?.close()
     this.stream?.getTracks().forEach((t) => t.stop())
