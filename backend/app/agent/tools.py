@@ -74,6 +74,7 @@ def logged(st: SessionState, blocking: bool = True) -> Callable[[ToolFn], Functi
             t0 = time.perf_counter()
             call = bus.publish("tool_call", session_id=st.session_id, site=st.site_code, turn_id=st.turn_id,
                                name=fn.__name__, args=kwargs)
+            st.outbox.put_nowait({"type": "tool_start", "name": fn.__name__})  # client may play a "working" tick
             try:
                 from app.services.tracing import span
 

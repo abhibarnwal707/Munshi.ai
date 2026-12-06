@@ -45,6 +45,7 @@ export default function Site() {
   const [card, setCard] = useState<Card | null>(null)
   const [awaitIds, setAwaitIds] = useState<string[]>([])
   const firstAudioMs = useRef<number | null>(null) // tap -> first sound the supervisor hears
+  const toolTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined) // NEXT_PHASE 4.1: no dead air
   const [tools, setTools] = useState<ToolRow[]>([])
   const [latency, setLatency] = useState<number | null>(null)
   const [lats, setLats] = useState<number[]>([])
@@ -95,7 +96,12 @@ export default function Site() {
       case 'turn_complete':
         closeBubbles()
         break
+      case 'tool_start':
+        clearTimeout(toolTimer.current)
+        toolTimer.current = setTimeout(() => feedback('working'), 700) // a quiet tick only if the check takes > 0.7 s
+        break
       case 'tool': {
+        clearTimeout(toolTimer.current)
         const r = m.result ?? {}
         setTools((ts) => [{ id: ids.current++, name: m.name, ms: m.latency_ms, ok: r.ok !== false,
           note: r.next_action ?? r.code ?? (r.grn_no ? `GRN ${r.grn_no}` : undefined) }, ...ts].slice(0, 6))
