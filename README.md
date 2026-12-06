@@ -14,7 +14,7 @@ Every step is visible in a live action log with latency.
 > Build with Google Gemini (YourStory × Google Cloud × Hack2Skill), Problem Statement 2: voice-driven agentic workflow.
 
 **Live demo:** https://munshi-130520644672.us-central1.run.app (`/site` supervisor · `/pm` approvals · `/console` ops console)
-**Demo video:** coming soon (recording in progress)
+**Demo video:** to be linked here (script: [`docs/demo-script.md`](docs/demo-script.md))
 
 ---
 
@@ -23,7 +23,7 @@ Every step is visible in a live action log with latency.
 | Ask | Where |
 |---|---|
 | Live Hindi/Tamil **mid-sentence corrections** under loud construction noise | Demo beat 1 + 3; `/console` noise generator with dB meter; corrections struck through on the read-back card |
-| **Validate the >95% number-accuracy target** | [`docs/eval-report.md`](docs/eval-report.md): 130-utterance test set × 4 noise levels, streamed through the real live pipeline. Headline: **95.8% first-pass number accuracy at 5–10 dB, 0 false commits** in 520 runs |
+| **Validate the >95% number-accuracy target** | [`docs/eval-report.md`](docs/eval-report.md): 76 frozen test utterances (5 language styles) streamed through the real live pipeline in construction noise, 2 seeds. **Qty/challan correct after read-back at 5–10 dB: 92.0% [89.1, 94.2] (n=225): target not met**; first pass 96.4% [94.3, 97.8]; **0 false commits**. Why the rest fail: [`docs/failure-analysis.md`](docs/failure-analysis.md). Synthetic voices only; the real-voice pilot is pending. |
 | Native audio, sub-second turn-taking | Gemini Live audio-to-audio; latency chip per turn; p50/p95 on the console (measured, includes a deliberate 1 s end-of-sentence pause) |
 | Tool calling, multi-step orchestration, HITL, transaction safety | `read_challan → match_delivery → (read-back) → commit_entry → request_approval → PM decision spoken back`; all write tools **BLOCKING** |
 
@@ -102,10 +102,14 @@ From [`docs/eval-report.md`](docs/eval-report.md) and `docs/progress.md`. Number
 
 | Metric | Result |
 |---|---|
-| Number accuracy, first pass @ 5–10 dB SNR (clean / 0 dB) | **95.8%** (98.5% / 88.5%), 520 noisy runs ([`docs/eval-report.md`](docs/eval-report.md)) |
-| Entries completed correctly after read-back @ 5–10 dB (clean) | 90.0–90.8% (99.2%): **below the 95% target in noise**, mostly missed short confirmations |
-| False commits (wrong entry posted) | **0 of 520** |
-| Voice latency, end of speech → first audio | p50 2.12 s, p95 2.56 s (includes the deliberate 1 s pause) |
+| **Qty/challan correct after read-back @ 5–10 dB** (frozen test split, never tuned on) | **92.0% [89.1, 94.2]** (Wilson 95% CI, n=225, runs `run-20261206-161315-test-final-s0` + `run-20261206-163034-test-final-s1`): **the >95% target is not met** |
+| By noise level, after read-back | 10 dB: 92.7% [88.4, 95.4] · 5 dB: 91.4% [87.1, 94.4] |
+| Number accuracy, first pass (before any read-back) | 96.4% [94.3, 97.8] (point estimate above 95%, lower bound below) |
+| False commits (wrong entry posted) | **0 of 225** on the test split (and 0 in every dev run) |
+| Voice latency, end of speech → first audio | p50 2.27 s, p95 6.38 s. Split (p50): **1.70 s waiting for end of turn** (includes the deliberate 1 s pause), tools 0.01 s, model 0.11 s |
+| Why the rest fail | 18 failures: 8 confirmations lost in noise (6 never transcribed, 2 transcribed but no commit), 9 numbers misheard by speech recognition, 1 clarification loop ([`docs/failure-analysis.md`](docs/failure-analysis.md)). The guard never refused a real yes. |
+| Trend (dev split, after read-back) | 88.0% (re-ask off) → 91.7% / 86.1% / 88.0% (re-ask variants): differences within noise at n=108; see `docs/progress.md` |
+| Not yet measured | real human voices (pilot pending), barge-in stop time on the fixed case set, competing talker: those runs were cut off when the project's billing account closed mid-run |
 | Challan vision (12 photos incl. blurred/rotated) | **12/12** challan no., qty, rate, truck (`eval/vision_eval.py`) |
 | Backend tests | **516 passing** (domain, ledger, site isolation, auth and quotas, confirmation guard (192 cases), offline queue, escalation, reconnect, analyst SQL guardrails); frontend resampler tests run in Node |
 

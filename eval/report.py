@@ -16,8 +16,17 @@ ROOT = Path(__file__).resolve().parent
 LANGS = ["hi", "hinglish", "ta", "tanglish", "en"]
 
 
+DROPPED: dict[str, Any] = {"on": False}
+DROP_LOG: dict[str, int] = {}
+
+
 def load(run: Path) -> list[dict[str, Any]]:
-    return [json.loads(line) for line in (run / "results.jsonl").read_text().splitlines() if line]
+    rows = [json.loads(line) for line in (run / "results.jsonl").read_text().splitlines() if line]
+    if DROPPED["on"]:
+        kept = [r for r in rows if not r.get("error")]
+        DROP_LOG[run.name] = len(rows) - len(kept)
+        return kept
+    return rows
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float] | None:
@@ -199,7 +208,12 @@ def main() -> None:
     ap.add_argument("--write", action="store_true", help="write docs/eval-report.md")
     ap.add_argument("--barge", nargs="*", default=[], help="barge-in run dirs (reported separately)")
     ap.add_argument("--talker", nargs="*", default=[], help="competing-talker run dirs (reported separately)")
+    ap.add_argument("--drop-errors", action="store_true",
+                    help="exclude runs that never reached the model (infrastructure errors); the count is reported")
     a = ap.parse_args()
+    global DROPPED
+    if a.drop_errors:
+        DROPPED = {"on": True}
     runs = [Path(r) for r in a.runs] or sorted((ROOT / "results").glob("run-*"))[-1:]
     print(HEADER)
     for r in runs:
@@ -278,6 +292,10 @@ def write_report(runs: list[Path], rows: list[dict[str, Any]], barge: list[Path]
                      f"`config/pricing.yaml`, {'verified' if c['verified'] else 'UNVERIFIED deck-assumption prices'}; token count "
                      "is the largest per-session context reported by the Live API usage metadata)."] if c else [])(cost_per_entry(rows)),
         "",
+        *([f"- **Excluded:** {sum(DROP_LOG.values())} runs that never reached the model "
+           "(infrastructure errors: " + ", ".join(f"`{k}` {v}" for k, v in DROP_LOG.items() if v)
+           + "). They are neither successes nor failures of the voice pipeline; see `docs/progress.md`.", ""]
+          if DROPPED["on"] and sum(DROP_LOG.values()) else []),
         "## Method",
         "",
         "- **Test set:** `eval/testset/cases.jsonl`, 130 utterances: Hindi (Devanagari), Hinglish, Tamil (script), "

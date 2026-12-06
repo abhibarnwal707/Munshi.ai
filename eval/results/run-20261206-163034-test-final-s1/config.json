@@ -1,0 +1,13 @@
+{
+ "subset": "full",
+ "split": "test",
+ "harness": "v3-confirm-repeat",
+ "seed": 1,
+ "talker_snr": null,
+ "snrs": [
+  10.0,
+  5.0
+ ],
+ "cases": 76,
+ "workers": 8
+}
