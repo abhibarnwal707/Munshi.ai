@@ -98,6 +98,26 @@ class NoiseSource:
         return out * self.level
 
 
+class SumSource:
+    """Site noise plus a competing talker (NEXT_PHASE 2.2.2): both keep playing after the speech."""
+
+    def __init__(self, *sources: NoiseSource) -> None:
+        self.sources = sources
+
+    def take(self, n: int) -> np.ndarray:
+        out = np.zeros(n, dtype=np.float32)
+        for s in self.sources:
+            out += s.take(n)
+        return out
+
+
+def talker_bank(clips: list[np.ndarray], sr: int = 16000) -> np.ndarray:
+    """Another person speaking other numbers: clips joined with short pauses, unit RMS over active speech."""
+    gap = np.zeros(int(0.4 * sr), dtype=np.float32)
+    x = np.concatenate([c for clip in clips for c in (clip, gap)]).astype(np.float32)
+    return x / max(speech_rms(x), 1e-6)
+
+
 def mix_at_snr(speech: np.ndarray, src: NoiseSource | None) -> np.ndarray:
     if src is None:
         return speech

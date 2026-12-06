@@ -31,7 +31,19 @@ import websockets
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-from noise_lib import SR, NoiseSource, load_bank, noise_level_for, read_wav, to_pcm16  # noqa: E402
+from noise_lib import (  # noqa: E402
+    SR,
+    NoiseSource,
+    SumSource,
+    load_bank,
+    noise_level_for,
+    read_wav,
+    talker_bank,
+    to_pcm16,
+)
+
+TALKER_SNR: float | None = None  # --talker-snr: add a competing voice saying other numbers
+LANG_GROUP = {"hi": "hi", "hinglish": "hi", "ta": "ta", "tanglish": "ta", "en": "en"}
 
 CHUNK = int(SR * 0.05)  # 50 ms
 BACKEND = ROOT.parent / "backend"
@@ -126,7 +138,15 @@ async def run_job(case: dict[str, Any], snr: float | None, port: int, bank: np.n
                            "error": None}
     main = clip(case["id"], "main")
     level = noise_level_for(main, snr)
-    noise = NoiseSource(bank, level, seed) if snr is not None else None
+    noise: Any = NoiseSource(bank, level, seed) if snr is not None else None
+    if TALKER_SNR is not None:  # another person nearby saying different numbers in the same language
+        others = [c for c in _CASES.values() if LANG_GROUP[c["lang"]] == LANG_GROUP[case["lang"]]
+                  and c["id"] != case["id"] and c.get("truth", {}).get("challan_no") != case["truth"].get("challan_no")
+                  and (ROOT / "audio" / "clean" / f"{c['id']}__main.wav").exists()]
+        pick = random.Random(seed).sample(others, min(6, len(others)))
+        rec["talker"] = [c["id"] for c in pick]
+        talk = NoiseSource(talker_bank([clip(c["id"], "main") for c in pick]), noise_level_for(main, TALKER_SNR), seed)
+        noise = SumSource(*(x for x in (noise, talk) if x is not None))
     events: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
     state = {"first_audio": None, "speech_end": None, "audio_bytes": 0, "last_audio": None, "interrupted_at": None}
 
@@ -336,9 +356,13 @@ async def main() -> None:
     ap.add_argument("--pin", default=os.getenv("DEMO_PIN") or _env_file("DEMO_PIN"))
     ap.add_argument("--label", default="")
     ap.add_argument("--cases", default=str(ROOT / "testset" / "cases.jsonl"), help="cases file (e.g. cases_real.jsonl)")
+    ap.add_argument("--talker-snr", type=float, default=None,
+                    help="also mix a competing talker (other numbers, same language) at this SNR in dB")
     ap.add_argument("--split", choices=["dev", "test", "all"], default=None,
                     help="frozen split (eval/testset/split.json). Default: dev for quick/smoke, test for full")
     a = ap.parse_args()
+    global TALKER_SNR
+    TALKER_SNR = a.talker_snr
 
     cases = [json.loads(line) for line in Path(a.cases).read_text().splitlines() if line]
     _CASES.update({c["id"]: c for c in cases})
@@ -396,7 +420,7 @@ async def main() -> None:
         out.close()
         for p in procs:
             p.terminate()
-    (run_dir / "config.json").write_text(json.dumps({"subset": a.subset, "split": split_name, "harness": "v3-confirm-repeat", "snrs": [s if s is not None else "clean" for s in snrs],
+    (run_dir / "config.json").write_text(json.dumps({"subset": a.subset, "split": split_name, "harness": "v3-confirm-repeat", "talker_snr": a.talker_snr, "snrs": [s if s is not None else "clean" for s in snrs],
                                                      "cases": len(cases), "workers": a.workers}, indent=1))
     print(f"done -> {run_dir}")
 
