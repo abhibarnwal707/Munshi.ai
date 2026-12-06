@@ -71,6 +71,13 @@ def pcm_rms(chunk: bytes) -> float | None:
     return float(np.sqrt(np.mean(a.astype(np.float64) ** 2)))
 
 
+def _transient(e: BaseException) -> bool:
+    """Network-level drops of the Live connection that a resume with the handle can recover from."""
+    name = type(e).__name__
+    return name.startswith("ConnectionClosed") or isinstance(e, ConnectionError | TimeoutError) or \
+        "no close frame" in str(e)
+
+
 def latency_split(total_ms: int, speech_end: float, heard_at: float, tool_ms: float) -> dict[str, int | None]:
     """End of speech -> first agent audio, split into the parts we can act on:
     vad_wait (end of speech -> model's final transcript of the turn, a proxy for its end-of-turn decision),
@@ -332,7 +339,12 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
         nonlocal q
         restarts = 0
         while True:
-            await model_stream()
+            try:
+                await model_stream()
+            except Exception as e:  # a dropped Live connection ("no close frame") is transient: resume it
+                if not _transient(e) or restarts >= 3:
+                    raise
+                log.warning("model connection dropped in session %s: %r", sid, e)
             if guard["ended"] or restarts >= 3:
                 return
             restarts += 1
