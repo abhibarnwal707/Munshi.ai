@@ -41,12 +41,13 @@ class ExceptionType(StrEnum):
     OVER_RATE = "OVER_RATE"
     TRUCK_MISMATCH = "TRUCK_MISMATCH"
     SUSPECTED_DUPLICATE = "SUSPECTED_DUPLICATE"
+    DUPLICATE_PHOTO = "DUPLICATE_PHOTO"
 
 
 APPROVAL_TYPES = {ExceptionType.SHORTAGE, ExceptionType.OVER_RATE, ExceptionType.TRUCK_MISMATCH,
-                  ExceptionType.SUSPECTED_DUPLICATE}
+                  ExceptionType.SUSPECTED_DUPLICATE, ExceptionType.DUPLICATE_PHOTO}
 HEADER_TYPES = {ExceptionType.DUPLICATE_CHALLAN, ExceptionType.SUSPECTED_DUPLICATE, ExceptionType.TRUCK_MISMATCH,
-                ExceptionType.UNKNOWN_VENDOR}
+                ExceptionType.UNKNOWN_VENDOR, ExceptionType.DUPLICATE_PHOTO}
 
 LOW_MODEL_CONFIDENCE = 0.6
 
@@ -96,6 +97,7 @@ class RuleInput:
     duplicate_of_grn: str | None = None
     duplicate_info: dict[str, Any] | None = None  # original GRN details for the BLOCK message
     suspected_duplicate_of: dict[str, Any] | None = None  # same vendor+item+qty+truck in 24 h, different challan
+    photo_reused_from: dict[str, Any] | None = None  # byte-identical challan photo already used on a posted GRN
     qty_confirmed: bool = False  # user already re-confirmed the qty digit-by-digit
     challan_confirmed: bool = False  # user already re-confirmed the challan no digit-by-digit
     shortage_auto_accept_inr: Decimal = Decimal(2000)
@@ -194,6 +196,20 @@ def rule_suspected_duplicate(inp: RuleInput) -> RuleResult | None:
                  f"GRN {s.get('grn_no')} mein de chuka hai. P.M. check karenge.",
                  f"Indha truck {s.get('truck_no')} {s.get('hours_ago')} mani neram munnaadi idhe {s.get('qty')} "
                  f"GRN {s.get('grn_no')}-la kuduthadhu. P.M. check pannuvaanga.", **s)
+
+
+def rule_photo_reuse(inp: RuleInput) -> RuleResult | None:
+    """Re-billing with an old photo: the exact same image file was the evidence for an earlier posted GRN."""
+    p = inp.photo_reused_from
+    if not p:
+        return None
+    return _fail(ExceptionType.DUPLICATE_PHOTO, NextAction.POST_WITH_APPROVAL,
+                 f"This challan photo is the same image used for GRN {p.get('grn_no')} (challan {p.get('challan_no')}). "
+                 "Take a fresh photo of this truck's challan; PM to verify.",
+                 f"Ye wahi photo hai jo GRN {p.get('grn_no')} mein lagi thi. Is challan ki nayi photo lijiye, "
+                 "P.M. check karenge.",
+                 f"Idhu GRN {p.get('grn_no')}-la use aana adhe photo. Indha challan-ku pudhu photo edunga, "
+                 "P.M. check pannuvaanga.", **p)
 
 
 def rule_missing(inp: RuleInput) -> list[RuleResult]:
@@ -389,6 +405,8 @@ def evaluate(inp: RuleInput) -> Evaluation:
         results.append(dup)
     if (sd := rule_suspected_duplicate(inp)) and not dup:
         results.append(sd)
+    if (pr := rule_photo_reuse(inp)) and not dup:
+        results.append(pr)
 
     results += rule_missing(inp)
     results += rule_unknown(inp)

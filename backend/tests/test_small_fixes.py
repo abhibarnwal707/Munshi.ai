@@ -1,0 +1,68 @@
+"""Phase 1.7: token accounting, numpy VAD RMS, DUPLICATE_PHOTO, and tap-confirm needs explicit draft ids."""
+
+import io
+import json
+import math
+import struct
+from types import SimpleNamespace
+
+import httpx
+from PIL import Image
+
+from app.db import base
+from app.domain import ledger
+from app.live.ws import pcm_rms, track_usage
+from app.services import photos
+
+
+def test_pcm_rms_matches_python() -> None:
+    samples = [int(8000 * math.sin(i / 7)) for i in range(800)]
+    chunk = struct.pack(f"<{len(samples)}h", *samples)
+    expect = math.sqrt(sum(x * x for x in samples) / len(samples))
+    assert abs((pcm_rms(chunk) or 0) - expect) < 1e-6
+    assert pcm_rms(b"") is None and pcm_rms(b"\x01") is None
+
+
+def _um(prompt: int, out: int, a_in: int, a_out: int) -> SimpleNamespace:
+    m = lambda name: SimpleNamespace(name=name)  # noqa: E731
+    return SimpleNamespace(prompt_token_count=prompt, candidates_token_count=out, total_token_count=prompt + out,
+                           prompt_tokens_details=[SimpleNamespace(modality=m("AUDIO"), token_count=a_in),
+                                                  SimpleNamespace(modality=m("TEXT"), token_count=prompt - a_in)],
+                           candidates_tokens_details=[SimpleNamespace(modality=m("AUDIO"), token_count=a_out)])
+
+
+def test_usage_is_cumulative_max_not_sum() -> None:
+    u = {"input_tokens": 0, "output_tokens": 0, "audio_in_tokens": 0, "audio_out_tokens": 0}
+    for um in (_um(1000, 50, 400, 45), _um(1800, 130, 900, 120), _um(1700, 120, 850, 110)):
+        track_usage(u, um)
+    assert u == {"input_tokens": 1800, "output_tokens": 130, "audio_in_tokens": 900, "audio_out_tokens": 120}
+
+
+def _jpeg(color: str) -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", (16, 16), color).save(out, "JPEG")
+    return out.getvalue()
+
+
+async def test_reused_challan_photo_is_flagged(client: httpx.AsyncClient) -> None:
+    async with base.session_factory()() as db:
+        site = await ledger.get_site(db, "PNQ-B")
+    img = _jpeg("white")
+    p1 = await photos.save_photo(img, site_id=site.id, uploaded_by_id=1)
+    async with base.session_factory()() as db:
+        d = await ledger.match_delivery(db, site_id=site.id, session_id="s1", created_by="R", vendor="Ultratech",
+                                        challan_no="9301", item="cement ppc", qty=200, uom="bag", photo_id=p1)
+        assert "DUPLICATE_PHOTO" not in json.dumps(d)
+        first = await ledger.commit_entry(db, draft_id=d["draft_id"], session_id="s1", confirmation_text="haan",
+                                          user_transcript="haan karo")
+    p2 = await photos.save_photo(img, site_id=site.id, uploaded_by_id=1)  # same bytes, new challan number
+    p3 = await photos.save_photo(_jpeg("gray"), site_id=site.id, uploaded_by_id=1)
+    async with base.session_factory()() as db:
+        again = await ledger.match_delivery(db, site_id=site.id, session_id="s2", created_by="R", vendor="Ultratech",
+                                            challan_no="9302", item="cement ppc", qty=200, uom="bag", photo_id=p2)
+        fresh = await ledger.match_delivery(db, site_id=site.id, session_id="s3", created_by="R", vendor="Ultratech",
+                                            challan_no="9303", item="cement ppc", qty=200, uom="bag", photo_id=p3)
+    types = [e["type"] for e in again["exceptions"]]
+    assert "DUPLICATE_PHOTO" in types and again["next_action"] == "POST_WITH_APPROVAL"
+    assert str(first["grn_no"]) in json.dumps(again)
+    assert "DUPLICATE_PHOTO" not in [e["type"] for e in fresh["exceptions"]]

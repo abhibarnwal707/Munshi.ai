@@ -35,6 +35,7 @@ from app.domain.models import (
     GRNLine,
     InventoryLedger,
     Item,
+    Photo,
     POLine,
     POSchedule,
     PurchaseOrder,
@@ -63,6 +64,7 @@ from app.domain.rules import (
 from app.domain.units import UnitError, canonical_uom, to_base
 
 FIRST_GRN_NO = 1027
+_UNSET: Any = object()
 
 
 class CommitRejected(Exception):
@@ -259,6 +261,19 @@ def _challan_view(challan: dict[str, Any] | None, item: Item | None, items: list
                        truck_no=challan.get("truck_no"), confidence=challan.get("confidence"))
 
 
+async def _photo_reused(db: AsyncSession, site_id: int, photo_id: str | None) -> dict[str, Any] | None:
+    """Is this photo byte-identical to one that is the evidence of an earlier posted GRN at this site?"""
+    if not photo_id:
+        return None
+    meta = await db.get(Photo, photo_id)
+    if meta is None:
+        return None
+    same = select(Photo.id).where(Photo.sha256 == meta.sha256, Photo.site_id == site_id, Photo.id != photo_id)
+    g = (await db.execute(select(GRN).where(GRN.photo_id.in_(same), GRN.status == "posted")
+                          .order_by(GRN.posted_at.desc()))).scalars().first()
+    return {"grn_no": g.grn_no, "challan_no": g.challan_no, "photo_id": g.photo_id} if g else None
+
+
 async def _suspected_duplicate(db: AsyncSession, site_id: int, vendor_id: int, item_id: int, qty: Decimal,
                                truck: str | None, challan_no: str) -> dict[str, Any] | None:
     """Same vendor + item + quantity (+ same truck if known) within 24 h (3 h if no truck) under a NEW challan."""
@@ -311,6 +326,7 @@ async def match_delivery(
     single = len(lines) == 1 and not (transcript and mentions_multiple_entries(transcript))
     built: list[dict[str, Any]] = []
     inputs: list[RuleInput] = []
+    photo_reuse: Any = _UNSET  # computed once per delivery (header-level)
     for ln in lines:
         im = matching.match(ln.get("item"), i_ents)
         inferred = False
@@ -347,6 +363,8 @@ async def match_delivery(
                                                               RateContract.item_id == i_row.id))).scalars().first()
             max_rate = Decimal(rc.max_rate) if rc else None
         suspect = None
+        if photo_reuse is _UNSET:
+            photo_reuse = await _photo_reused(db, site_id, photo_id)
         if v_row and i_row and q_base is not None and challan_no and not dup_info:
             suspect = await _suspected_duplicate(db, site_id, v_row.id, i_row.id, q_base, truck, challan_no)
         inputs.append(RuleInput(
@@ -355,6 +373,7 @@ async def match_delivery(
             transcript=transcript if single else None, challan=cview, truck_no_photo=truck_no_photo,
             po_line=po_view, max_rate=max_rate, duplicate_of_grn=str(dup_info["grn_no"]) if dup_info else None,
             duplicate_info=dup_info, suspected_duplicate_of=suspect, qty_confirmed=qty_confirmed,
+            photo_reused_from=photo_reuse,
             challan_confirmed=challan_confirmed, shortage_auto_accept_inr=policy.shortage_auto_accept_inr))
         built.append({"item_row": i_row, "pl_row": pl_row, "sched": sched, "q_raw": q_raw, "q_base": q_base,
                       "uom_spoken": ln.get("uom"), "cview": cview, "po_no": po_no, "po_view": po_view,

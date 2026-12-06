@@ -43,6 +43,34 @@ from app.services import quota
 from app.services.events import bus
 
 log = logging.getLogger("munshi.live")
+
+
+def pcm_rms(chunk: bytes) -> float | None:
+    """RMS of 16-bit PCM in C (numpy), so ~800 samples per 50 ms frame don't run as Python multiplications on the
+    event loop for every live session."""
+    import numpy as np
+
+    a = np.frombuffer(chunk[: len(chunk) // 2 * 2], dtype="<i2")
+    if a.size == 0:
+        return None
+    return float(np.sqrt(np.mean(a.astype(np.float64) ** 2)))
+
+
+def track_usage(usage: dict[str, int], um: Any) -> None:
+    """Live usage_metadata is cumulative for the session: keep the max of each counter (never add), and split
+    input/output tokens by modality from *_tokens_details."""
+
+    def by_modality(details: Any, kind: str) -> int:
+        return sum(int(d.token_count or 0) for d in (details or [])
+                   if d.modality is not None and d.modality.name == kind)
+
+    out = um.candidates_token_count or getattr(um, "response_token_count", None) or 0
+    usage["input_tokens"] = max(usage["input_tokens"], int(um.prompt_token_count or 0))
+    usage["output_tokens"] = max(usage["output_tokens"], int(out))
+    usage["audio_in_tokens"] = max(usage["audio_in_tokens"], by_modality(um.prompt_tokens_details, "AUDIO"))
+    usage["audio_out_tokens"] = max(usage["audio_out_tokens"],
+                                    by_modality(getattr(um, "candidates_tokens_details", None)
+                                                or getattr(um, "response_tokens_details", None), "AUDIO"))
 router = APIRouter()
 _sessions = InMemorySessionService()
 
@@ -121,14 +149,9 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
     vad = {"floor": 300.0, "frames": 0, "last_voice": 0.0, "spoke": False, "awaiting": False}
 
     def server_vad(chunk: bytes) -> None:
-        import array
-        import math
-
-        a = array.array("h")
-        a.frombytes(chunk[: len(chunk) // 2 * 2])
-        if not a:
+        rms = pcm_rms(chunk)
+        if rms is None:
             return
-        rms = math.sqrt(sum(x * x for x in a) / len(a))
         thr = max(450.0, vad["floor"] * 2.8)
         if rms > thr:
             vad["frames"] += 1
@@ -190,8 +213,14 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
                 st.say_system(f"The supervisor uploaded a {what} photo (photo_id={m['photo_id']}). Call {tool} now, "
                               "then continue the entry.")
             elif kind == "confirm_tap":
+                ids = m.get("draft_ids") or ([m["draft_id"]] if m.get("draft_id") else [])
+                ids = [str(i) for i in ids if str(i) != "all"]
+                if not ids:  # a tap confirms only the drafts the card showed, never "everything in the basket"
+                    await send_json({"type": "error", "code": "confirm_needs_ids",
+                                     "message": "Tap Confirm on the entry card."})
+                    continue
                 async with session_factory()() as db:
-                    r = await ledger.commit_entry(db, draft_id=m.get("draft_id") or "all", session_id=sid,
+                    r = await ledger.commit_entry(db, draft_id=",".join(ids), session_id=sid,
                                                   confirmation_text=None, tapped=True, geo=st.geo,
                                                   created_by_id=st.user_id, policy=policy())
                 bus.publish("commit", session_id=sid, site=st.site_code, draft_id=m.get("draft_id"), ok=r.get("ok"),
@@ -274,8 +303,7 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
                 guard["tokens"] = max(guard["tokens"], um.total_token_count or 0)
                 await send_json({"type": "usage", "prompt_tokens": um.prompt_token_count,
                                  "response_tokens": um.candidates_token_count, "total_tokens": um.total_token_count})
-                st.usage["input_tokens"] = max(st.usage["input_tokens"], um.prompt_token_count or 0)
-                st.usage["output_tokens"] += 0  # cumulative values arrive in prompt/total counts
+                track_usage(st.usage, um)
                 bus.publish("usage", session_id=sid, site=st.site_code,
                             prompt_tokens=um.prompt_token_count, response_tokens=um.candidates_token_count,
                             total_tokens=um.total_token_count,
@@ -346,7 +374,7 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
             quota.ACTIVE.pop(who.id, None)
         await quota.record(who.id, live_seconds=time.time() - t0, tokens=guard["tokens"])
         bus.publish("session_end", session_id=sid, site=st.site_code, seconds=round(time.time() - t0, 1),
-                    tokens=guard["tokens"], reason=guard["ended"])
+                    tokens=guard["tokens"], reason=guard["ended"], usage=dict(st.usage))
         st.closed.set()  # last: a reconnect waiting to take over may proceed now
         with contextlib.suppress(Exception):
             await ws.close()

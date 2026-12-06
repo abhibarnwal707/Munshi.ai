@@ -117,3 +117,13 @@ def test_resume_refused_for_other_user(app_client: TestClient) -> None:
     with tc.websocket_connect(f"/ws/live?greet=false&ticket={_ticket(tc, t2, sid)}") as ws:
         st = _until(ws, "status")
         assert st["session_id"] != sid and st["resumed"] is False
+
+
+def test_tap_confirm_needs_explicit_ids(app_client: TestClient) -> None:
+    tc = app_client
+    tok = tc.post("/api/auth/login", json={"email": "ramesh@munshi.demo", "password": "test-demo-pw"}).json()["token"]
+    with tc.websocket_connect(f"/ws/live?greet=false&ticket={_ticket(tc, tok)}") as ws:
+        _until(ws, "status")
+        for frame in ({"type": "confirm_tap"}, {"type": "confirm_tap", "draft_id": "all"}):
+            ws.send_text(json.dumps(frame))
+            assert _until(ws, "error")["code"] == "confirm_needs_ids"

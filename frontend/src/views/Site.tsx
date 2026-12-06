@@ -223,7 +223,7 @@ export default function Site() {
           <div className="slide-in rounded-2xl border-2 border-dashed border-saffron bg-saffron/5 p-3">
             <div className="mb-2 flex items-center justify-between">
               <span className="text-sm font-bold uppercase tracking-wide text-saffron-d">🧺 {basket.length} entries waiting</span>
-              <button className="rounded-lg bg-ink px-3 py-2 text-sm font-bold text-white" onClick={() => client.current?.json({ type: 'confirm_tap', draft_id: 'all' })}>Confirm all ✓</button>
+              <button className="rounded-lg bg-ink px-3 py-2 text-sm font-bold text-white" onClick={() => client.current?.json({ type: 'confirm_tap', draft_ids: basket.map((b) => b.draft_id) })}>Confirm all ✓</button>
             </div>
             {basket.map((b) => (
               <div key={b.draft_id} className="flex justify-between border-t border-saffron/20 py-1.5 text-[15px]">
