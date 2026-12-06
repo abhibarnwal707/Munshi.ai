@@ -29,7 +29,7 @@ QTY = Numeric(14, 3)
 MONEY = Numeric(14, 2)
 
 
-SCHEMA_VERSION = "6-invites"  # bump when tables change: the demo DB is rebuilt + reseeded on startup
+SCHEMA_VERSION = "7-timezone"  # bump when tables change: the demo DB is rebuilt + reseeded on startup
 
 
 class Base(DeclarativeBase):
@@ -44,6 +44,7 @@ class Site(Base):
     city: Mapped[str] = mapped_column(String(64))
     address: Mapped[str] = mapped_column(String(256), default="")
     language_pref: Mapped[str] = mapped_column(String(8))  # hi | ta | en
+    timezone: Mapped[str] = mapped_column(String(40), default="Asia/Kolkata", server_default="Asia/Kolkata")
     lat: Mapped[float | None] = mapped_column(nullable=True)
     lng: Mapped[float | None] = mapped_column(nullable=True)
 

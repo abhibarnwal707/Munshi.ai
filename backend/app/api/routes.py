@@ -6,7 +6,7 @@ import asyncio
 import json
 import statistics
 from collections.abc import AsyncIterator
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -398,7 +398,7 @@ async def console_state(site: str | None = None, me: User = Depends(current_user
         plan = []
         rows = (await db.execute(select(POSchedule, POLine, PurchaseOrder).join(POLine, POSchedule.po_line_id == POLine.id)
                                  .join(PurchaseOrder, POLine.po_id == PurchaseOrder.id)
-                                 .where(PurchaseOrder.site_id == st.id, POSchedule.due_date == date.today()))).all()
+                                 .where(PurchaseOrder.site_id == st.id, POSchedule.due_date == await ledger.site_today(db, st.id)))).all()
         for sc, pl, po in rows:
             plan.append({"vendor": vendors[po.vendor_id].name, "item": items[pl.item_id].name, "uom": items[pl.item_id].uom,
                          "due": _n(sc.qty), "received": _n(sc.qty_received), "status": sc.status, "po_no": po.po_no})

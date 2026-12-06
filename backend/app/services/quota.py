@@ -18,6 +18,7 @@ from sqlalchemy import func, select
 
 from app.config import get_settings
 from app.db.base import session_factory
+from app.domain import clock
 from app.domain.models import UsageDaily, User
 
 ACTIVE: dict[int, str] = {}  # user_id -> live session id (one at a time)
@@ -50,7 +51,7 @@ async def _row(db: Any, user_id: int, day: date) -> UsageDaily:
 
 async def usage_today(user: User) -> dict[str, Any]:
     async with session_factory()() as db:
-        r = await _row(db, user.id, date.today())
+        r = await _row(db, user.id, clock.today_in())
         await db.commit()
         lim = limits_for(user.role)
         return {"live_seconds": r.live_seconds, "tokens": r.tokens, "sessions": r.sessions, "photos": r.photos,
@@ -67,9 +68,9 @@ async def can_start_session(user: User) -> Allowance:
                          "Close it first. / Aapka ek session pehle se chal raha hai.")
     lim = limits_for(user.role)
     async with session_factory()() as db:
-        r = await _row(db, user.id, date.today())
+        r = await _row(db, user.id, clock.today_in())
         total_tokens = (await db.execute(select(func.coalesce(func.sum(UsageDaily.tokens), 0))
-                                         .where(UsageDaily.day == date.today()))).scalar_one()
+                                         .where(UsageDaily.day == clock.today_in()))).scalar_one()
         await db.commit()
     if total_tokens >= s.quota_global_tokens_per_day:
         return Allowance(False, "global_limit", "Today's AI budget for the project is used up. Try tomorrow or contact "
@@ -87,7 +88,7 @@ async def can_start_session(user: User) -> Allowance:
 async def record(user_id: int, *, live_seconds: float = 0, tokens: int = 0, sessions: int = 0, photos: int = 0,
                  off_topic: int = 0, analyst: int = 0) -> None:
     async with session_factory()() as db:
-        r = await _row(db, user_id, date.today())
+        r = await _row(db, user_id, clock.today_in())
         r.live_seconds += int(round(live_seconds))
         r.tokens += int(tokens)
         r.sessions += sessions
@@ -102,7 +103,7 @@ async def can_read_photo(user: User) -> Allowance:
     if not s.quota_enabled:
         return Allowance(True)
     async with session_factory()() as db:
-        r = await _row(db, user.id, date.today())
+        r = await _row(db, user.id, clock.today_in())
         await db.commit()
     if r.photos >= s.quota_photos_per_day:
         return Allowance(False, "photo_limit", f"Daily limit of {s.quota_photos_per_day} photo reads reached.")
@@ -114,7 +115,7 @@ async def can_ask_analyst(user: User) -> Allowance:
     if not s.quota_enabled:
         return Allowance(True)
     async with session_factory()() as db:
-        r = await _row(db, user.id, date.today())
+        r = await _row(db, user.id, clock.today_in())
         await db.commit()
     if r.analyst_requests >= s.analyst_requests_per_day:
         return Allowance(False, "analyst_limit", f"Daily limit of {s.analyst_requests_per_day} questions reached.")

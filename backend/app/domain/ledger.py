@@ -22,7 +22,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain import matching
+from app.domain import clock, matching
 from app.domain.models import (
     GRN,
     Approval,
@@ -150,9 +150,18 @@ async def _open_po_lines(db: AsyncSession, site_id: int, vendor_id: int | None =
     return [(r[0], r[1]) for r in (await db.execute(q.order_by(PurchaseOrder.created_at))).all()]
 
 
+async def site_today(db: AsyncSession, site_id: int) -> date:
+    """Today's date at the site (its own time zone), never the server's UTC date."""
+    site = await db.get(Site, site_id)
+    return clock.today_in(site.timezone if site else None)
+
+
 async def due_schedule(db: AsyncSession, po_line_id: int, day: date | None = None) -> POSchedule | None:
     """Earliest instalment due on or before `day` that is not yet fulfilled (what this truck should bring)."""
-    day = day or date.today()
+    if day is None:
+        pl = await db.get(POLine, po_line_id)
+        po = await db.get(PurchaseOrder, pl.po_id) if pl else None
+        day = await site_today(db, po.site_id) if po else clock.today_in()
     return (await db.execute(select(POSchedule).where(POSchedule.po_line_id == po_line_id,
                                                       POSchedule.status != "fulfilled", POSchedule.due_date <= day)
                              .order_by(POSchedule.due_date, POSchedule.id))).scalars().first()
@@ -753,7 +762,7 @@ async def prepare_attendance(db: AsyncSession, *, site_id: int, session_id: str,
     if unknown:
         return {"ok": True, "next_action": "CLARIFY", "clarify_fields": ["absent_names"], "unknown_names": unknown,
                 "candidates": {n: [c.__dict__ for c in matching.match(n, ents).candidates[:2]] for n in unknown}}
-    payload = {"day": (day or date.today()).isoformat(), "total": int(total), "role_counts": roles,
+    payload = {"day": (day or await site_today(db, site_id)).isoformat(), "total": int(total), "role_counts": roles,
                "absent": absent, "roster_size": len(workers)}
     dr = Draft(kind="attendance", site_id=site_id, session_id=session_id, created_by=created_by, payload=payload)
     db.add(dr)
@@ -781,10 +790,11 @@ async def site_context(db: AsyncSession, site_id: int) -> dict[str, Any]:
     vendors = {v.id: v for v in (await db.execute(select(Vendor))).scalars()}
     items = {i.id: i for i in (await db.execute(select(Item))).scalars()}
     pos = []
+    today = clock.today_in(site.timezone)
     for pl, po in await _open_po_lines(db, site_id):
         v, it = vendors[po.vendor_id], items[pl.item_id]
-        sc = await due_schedule(db, pl.id)
-        due = (Decimal(sc.qty) - Decimal(sc.qty_received)) if sc and sc.due_date == date.today() else None
+        sc = await due_schedule(db, pl.id, today)
+        due = (Decimal(sc.qty) - Decimal(sc.qty_received)) if sc and sc.due_date == today else None
         pos.append({"po_no": po.po_no, "vendor": v.name, "item": it.name, "uom": it.uom,
                     "open_qty": _n(Decimal(pl.qty_ordered) - Decimal(pl.qty_received)), "rate": _n(pl.rate),
                     "expected_today": _n(due) if due and due > 0 else None})
@@ -803,9 +813,10 @@ async def site_context(db: AsyncSession, site_id: int) -> dict[str, Any]:
 
 
 async def today_summary(db: AsyncSession, site_id: int, day: date | None = None) -> dict[str, Any]:
-    day = day or date.today()
-    start = datetime(day.year, day.month, day.day, tzinfo=UTC)
-    end = start + timedelta(days=1)
+    site = await db.get(Site, site_id)
+    tz = site.timezone if site else None
+    day = day or clock.today_in(tz)
+    start, end = clock.day_bounds(day, tz)
     vendors = {v.id: v.name for v in (await db.execute(select(Vendor))).scalars()}
     grns = list((await db.execute(select(GRN).where(GRN.site_id == site_id, GRN.status.in_(["posted", "reversed"]),
                                                     GRN.posted_at >= start, GRN.posted_at < end)

@@ -136,7 +136,9 @@ def _dt(day: date, hour: int, minute: int = 0) -> datetime:
 
 async def seed(db: AsyncSession) -> None:
     R.seed(1027)  # deterministic on every reseed (tests, demo reset)
-    today = date.today()
+    from app.domain import clock
+
+    today = clock.today_in()  # IST: the demo sites are in Pune and Chennai
     sites = {code: Site(code=code, **kw) for code, kw in SITES.items()}
     db.add_all(sites.values())
     await db.flush()
