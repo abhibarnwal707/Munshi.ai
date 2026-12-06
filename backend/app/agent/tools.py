@@ -246,9 +246,11 @@ def build_tools(st: SessionState) -> list[FunctionTool]:
 
     @logged(st)
     async def undo_last() -> dict[str, Any]:
-        """Reverse the supervisor's last posted delivery if it is less than 2 minutes old (compensating entries)."""
+        """Reverse the supervisor's last posted entry (delivery, attendance or petty cash) if it is less than 2 minutes
+        old (compensating entries)."""
         async with sf() as db:
-            r = await ledger.undo_last(db, site_id=st.site_id, created_by=st.created_by, policy=policy())
+            r = await ledger.undo_last(db, site_id=st.site_id, created_by=st.created_by, created_by_id=st.user_id,
+                                       policy=policy())
         if r.get("ok"):
             bus.publish("ledger_changed", site=st.site_code)
             st.outbox.put_nowait({"type": "reversed", **r})

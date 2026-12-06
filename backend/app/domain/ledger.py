@@ -549,7 +549,7 @@ async def commit_entry(db: AsyncSession, *, draft_id: str, session_id: str, conf
                 results.append(await _post_grn(db, num, session_id, confirmation_text, user_transcript, tapped, geo,
                                                policy))
             else:
-                results.append(await _commit_simple(db, num, session_id))
+                results.append(await _commit_simple(db, num, session_id, created_by_id))
         keys = [f"{g.vendor_id}:{g.challan_no}" for g in grns]  # read before a rollback expires the objects
         try:
             await db.commit()
@@ -664,7 +664,8 @@ async def _post_grn(db: AsyncSession, gid: int, session_id: str, confirmation_te
             "stock": low[0] if low else (stock_info[0] if stock_info else None), "stock_all": stock_info}
 
 
-async def _commit_simple(db: AsyncSession, did: int, session_id: str) -> dict[str, Any]:
+async def _commit_simple(db: AsyncSession, did: int, session_id: str,
+                         created_by_id: int | None = None) -> dict[str, Any]:
     dr = await db.get(Draft, did)
     if dr is None or dr.session_id != session_id or dr.status != "draft":
         raise _bad_draft()
@@ -672,16 +673,17 @@ async def _commit_simple(db: AsyncSession, did: int, session_id: str) -> dict[st
     if dr.kind == "attendance":
         row: Attendance | CashLedger = Attendance(site_id=dr.site_id, day=date.fromisoformat(p["day"]),
                                                   total=p["total"], role_counts=p["role_counts"], absent=p["absent"],
-                                                  session_id=session_id, created_by=dr.created_by)
+                                                  session_id=session_id, created_by=dr.created_by,
+                                                  created_by_id=created_by_id)
         summary = f"Attendance {p['total']} present" + (f", absent: {', '.join(p['absent'])}" if p["absent"] else "")
     else:
         row = CashLedger(site_id=dr.site_id, amount=-Decimal(str(p["amount"])), category=p["category"],
                          note=p.get("note", ""), photo_id=p.get("photo_id"), session_id=session_id,
-                         created_by=dr.created_by)
+                         created_by=dr.created_by, created_by_id=created_by_id)
         summary = f"Petty cash ₹{p['amount']} · {p['category']}"
     db.add(row)
     await db.flush()
-    dr.status, dr.ref_id = "posted", row.id
+    dr.status, dr.ref_id, dr.posted_at, dr.created_by_id = "posted", row.id, _now(), created_by_id
     await audit(db, dr.site_id, dr.created_by, f"{dr.kind}_posted", dr.kind, row.id, summary)
     return {"ok": True, "status": "posted", "kind": dr.kind, "id": row.id, **p}
 
@@ -700,11 +702,56 @@ async def discard_draft(db: AsyncSession, *, session_id: str) -> int:
 # --------------------------------------------------------------------------- undo
 
 
-async def undo_last(db: AsyncSession, *, site_id: int, created_by: str, policy: Policy = Policy(),
-                    reason: str = "undo by supervisor") -> dict[str, Any]:
-    g = (await db.execute(select(GRN).where(GRN.site_id == site_id, GRN.created_by == created_by,
-                                            GRN.status == "posted")
-                          .order_by(GRN.posted_at.desc(), GRN.id.desc()).limit(1))).scalar_one_or_none()
+async def _undo_simple(db: AsyncSession, dr: Draft, actor: str, policy: Policy, reason: str) -> dict[str, Any]:
+    """Undo attendance (mark the record reversed) or petty cash (append a compensating cash row)."""
+    posted = _aware(dr.posted_at)
+    age = (_now() - posted).total_seconds() if posted else 1e9
+    if age > policy.undo_window_seconds:
+        mins = policy.undo_window_seconds // 60
+        return CommitRejected("undo_window_passed", f"That entry is older than {mins} minutes; ask the PM.",
+                              f"Ye entry {mins} minute se purani hai, P.M. se boliye.",
+                              f"Indha entry {mins} nimisham munnaadi, P.M.-kitta sollunga.").as_dict()
+    out: dict[str, Any] = {"ok": True, "status": "reversed", "kind": dr.kind, "age_seconds": round(age, 1)}
+    if dr.kind == "attendance":
+        att = await db.get(Attendance, dr.ref_id)
+        if att is not None:
+            att.status, att.reversed_at = "reversed", _now()
+        summary = f"Attendance #{dr.ref_id} reversed within {round(age)} s ({reason})"
+    else:
+        cash = await db.get(CashLedger, dr.ref_id)
+        if cash is None:
+            raise _bad_draft()
+        comp = CashLedger(site_id=cash.site_id, amount=-Decimal(cash.amount), category=cash.category,
+                          note=f"reversal of #{cash.id}", session_id=cash.session_id, created_by=actor,
+                          created_by_id=cash.created_by_id, reverses_id=cash.id)
+        db.add(comp)
+        await db.flush()
+        out["compensating_amount"] = _n(comp.amount)
+        summary = f"Petty cash #{cash.id} reversed within {round(age)} s ({reason}); compensating entry #{comp.id}"
+    dr.status = "reversed"
+    await audit(db, dr.site_id, actor, f"{dr.kind}_reversed", dr.kind, dr.ref_id or dr.id, summary)
+    await db.commit()
+    return out
+
+
+async def undo_last(db: AsyncSession, *, site_id: int, created_by: str, created_by_id: int | None = None,
+                    policy: Policy = Policy(), reason: str = "undo by supervisor") -> dict[str, Any]:
+    """Reverse this user's most recent posting (delivery, attendance or petty cash) within the undo window.
+
+    Matched by user id, never by display name (two supervisors can both be "Ramesh"). Callers without an id
+    (old scripts) fall back to the name."""
+    gq = select(GRN).where(GRN.site_id == site_id, GRN.status == "posted")
+    dq = select(Draft).where(Draft.site_id == site_id, Draft.status == "posted", Draft.kind.in_(["attendance",
+                                                                                                "expense"]))
+    if created_by_id is not None:
+        gq, dq = gq.where(GRN.created_by_id == created_by_id), dq.where(Draft.created_by_id == created_by_id)
+    else:
+        gq, dq = gq.where(GRN.created_by == created_by), dq.where(Draft.created_by == created_by)
+    g = (await db.execute(gq.order_by(GRN.posted_at.desc(), GRN.id.desc()).limit(1))).scalar_one_or_none()
+    dr = (await db.execute(dq.order_by(Draft.posted_at.desc(), Draft.id.desc()).limit(1))).scalar_one_or_none()
+    g_at, d_at = _aware(g.posted_at) if g else None, _aware(dr.posted_at) if dr else None
+    if dr is not None and d_at is not None and (g_at is None or d_at > g_at):
+        return await _undo_simple(db, dr, created_by, policy, reason)
     if g is None:
         return CommitRejected("nothing_to_undo", "There is no recent entry to undo.", "Undo karne ko koi entry nahi.",
                               "Undo panna entry illa.").as_dict()
@@ -867,7 +914,8 @@ async def today_summary(db: AsyncSession, site_id: int, day: date | None = None)
     grns = list((await db.execute(select(GRN).where(GRN.site_id == site_id, GRN.status.in_(["posted", "reversed"]),
                                                     GRN.posted_at >= start, GRN.posted_at < end)
                                   .order_by(GRN.posted_at))).scalars())
-    att = (await db.execute(select(Attendance).where(Attendance.site_id == site_id, Attendance.day == day)
+    att = (await db.execute(select(Attendance).where(Attendance.site_id == site_id, Attendance.day == day,
+                                                     Attendance.status == "posted")
                             .order_by(Attendance.id.desc()))).scalars().first()
     cash = list((await db.execute(select(CashLedger).where(CashLedger.site_id == site_id,
                                                            CashLedger.created_at >= start,
