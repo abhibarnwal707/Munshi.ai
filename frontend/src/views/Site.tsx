@@ -74,6 +74,7 @@ export default function Site() {
   const setPtt = (f: (v: boolean) => boolean) => setPttRaw((v) => { const n = f(v); localStorage.setItem('munshi.ptt', n ? '1' : '0'); return n })
   const [lang, setLang] = useState('hi')
   const [paused, setPaused] = useState<null | 'away' | 'manual'>(null)
+  const [held, setHeld] = useState(false) // hold-to-talk: true only while Space / the mic button is held
   const [camera, setCamera] = useState<null | 'challan' | 'truck'>(null)
   const [typing, setTyping] = useState(false)
   const [text, setText] = useState('')
@@ -255,10 +256,11 @@ export default function Site() {
   const sorted = [...lats].sort((a, b) => a - b)
   const p50 = sorted.length ? sorted[Math.floor((sorted.length - 1) / 2)] : null
 
-  const statusWord = paused && live ? 'Paused' : status === 'ready' ? 'Live' : status === 'connecting' ? 'Connecting' : status === 'reconnecting' ? 'Reconnecting' : status === 'error' ? 'Problem' : 'Not started'
-  const statusDot = paused && live ? 'bg-steel' : status === 'ready' ? 'bg-signal blink' : status === 'connecting' || status === 'reconnecting' ? 'bg-amber blink' : status === 'error' ? 'bg-negative' : 'bg-steel'
+  const listening = live && !paused && (!ptt || held)
+  const statusWord = paused && live ? 'Paused' : live && ptt && !held ? 'Ready' : status === 'ready' ? 'Live' : status === 'connecting' ? 'Connecting' : status === 'reconnecting' ? 'Reconnecting' : status === 'error' ? 'Problem' : 'Not started'
+  const statusDot = paused && live ? 'bg-steel' : live && ptt && !held ? 'bg-positive' : status === 'ready' ? 'bg-signal blink' : status === 'connecting' || status === 'reconnecting' ? 'bg-amber blink' : status === 'error' ? 'bg-negative' : 'bg-steel'
   const latTone = latency == null ? 'text-muted' : latency < 1000 ? 'text-positive' : latency <= 1500 ? 'text-warning' : 'text-negative'
-  const micLabel = status === 'connecting' ? 'Connecting…' : live ? (paused ? 'Paused · not listening' : ptt ? 'Hold Space to talk' : 'Listening') : 'Start'
+  const micLabel = status === 'connecting' ? 'Connecting…' : live ? (paused ? 'Paused · not listening' : ptt ? (held ? 'Listening… release to send' : 'Hold Space to talk') : 'Listening') : 'Start'
   const siteName = siteInfo?.name ?? (site === 'MAA-C' ? 'Tower C · Chennai' : 'Tower B · Pune')
 
   // desktop side panel: what is due today and the latest receipts, refreshed when an entry changes
@@ -271,7 +273,7 @@ export default function Site() {
     setPaused(why)
     if (client.current) {
       client.current.muted = why != null
-      if (why != null && ptt) client.current.pttUp()
+      if (why != null && ptt) { client.current.pttUp(); setHeld(false) }
     }
   }
   useEffect(() => {
@@ -292,9 +294,9 @@ export default function Site() {
       if (e.code === 'Space' && paused && !typingIn(e)) { e.preventDefault(); return }
       if (e.code !== 'Space' || typingIn(e) || e.repeat) return
       e.preventDefault()
-      if (!live) start(true); else if (ptt) client.current?.pttDown(); else stop()
+      if (!live) start(true); else if (ptt) { client.current?.pttDown(); setHeld(true) } else stop()
     }
-    const up = (e: KeyboardEvent) => { if (e.code === 'Space' && !typingIn(e) && live && ptt) { e.preventDefault(); client.current?.pttUp() } }
+    const up = (e: KeyboardEvent) => { if (e.code === 'Space' && !typingIn(e) && live && ptt) { e.preventDefault(); client.current?.pttUp(); setHeld(false) } }
     window.addEventListener('keydown', down); window.addEventListener('keyup', up)
     return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up) }
   })
@@ -361,13 +363,14 @@ export default function Site() {
   const micButton = (big: boolean) => (
     <button
       aria-label={micLabel}
-      className={`grid place-items-center rounded-full text-white transition ${big ? 'h-[104px] w-[104px]' : 'h-[84px] w-[84px]'} ${live ? (paused ? 'bg-steel' : 'bg-signal mic-live') : 'bg-ink hover:bg-ink-2'} ${agentPlaying ? 'ring-4 ring-steel/40' : ''}`}
+      className={`grid place-items-center rounded-full text-white transition ${big ? 'h-[104px] w-[104px]' : 'h-[84px] w-[84px]'} ${listening ? 'bg-signal mic-live' : live ? (paused ? 'bg-steel' : 'bg-ink hover:bg-ink-2') : 'bg-ink hover:bg-ink-2'} ${agentPlaying ? 'ring-4 ring-steel/40' : ''}`}
       onClick={() => (!live ? start(true) : !ptt ? stop() : undefined)}
-      onPointerDown={() => live && ptt && client.current?.pttDown()}
-      onPointerUp={() => live && ptt && client.current?.pttUp()}
-      style={live && speaking ? { transform: `scale(${1 + Math.min(level * 4, 0.12)})` } : undefined}
+      onPointerDown={() => { if (live && ptt && !paused) { client.current?.pttDown(); setHeld(true) } }}
+      onPointerUp={() => { if (live && ptt && held) { client.current?.pttUp(); setHeld(false) } }}
+      onPointerLeave={() => { if (live && ptt && held) { client.current?.pttUp(); setHeld(false) } }}
+      style={listening && speaking ? { transform: `scale(${1 + Math.min(level * 4, 0.12)})` } : undefined}
     >
-      <Icon name={live ? (ptt ? 'hand' : 'stop') : 'mic'} size={big ? 40 : 34} stroke={2} />
+      <Icon name={live && !ptt ? 'stop' : 'mic'} size={big ? 40 : 34} stroke={2} />
     </button>
   )
   const pttSwitch = (
