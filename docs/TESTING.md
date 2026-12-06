@@ -71,7 +71,7 @@ After test 4, say: "Ambuja ka truck aaya, 380 bag, challan 4 9 9 9". It's the sa
 
 ## Automated checks
 ```bash
-make test                                                   # 183 domain tests
+make test                                                   # backend test suite (count: README "Backend tests")
 uv run --project backend python backend/scripts/text_scenario.py   # live agent scenarios (typed turns)
 make eval-quick                                             # 20 noisy voice cases through the real pipeline
 ```
