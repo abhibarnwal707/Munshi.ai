@@ -93,7 +93,7 @@ async def main() -> int:
                     transcript.append(sc.output_transcription.text)
                 if sc.turn_complete:
                     break
-    except Exception as e:  # report the exact error to the user (CLAUDE.md 4.1)
+    except Exception as e:  # report the exact error
         print(f"[smoke] FAILED: {type(e).__name__}: {e}")
         return 1
 

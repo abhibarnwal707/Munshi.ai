@@ -104,7 +104,7 @@ def logged(st: SessionState, blocking: bool = True) -> Callable[[ToolFn], Functi
 
 
 def _substeps(st: SessionState, r: dict[str, Any]) -> None:
-    """Improvement C: show the deck's step names in the action log."""
+    """Show the workflow step names in the action log."""
     exc = {e["type"]: e for e in r.get("exceptions", [])}
     rb = r.get("readback", {})
     steps = [

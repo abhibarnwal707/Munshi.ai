@@ -1,4 +1,4 @@
-"""Phase 0.3: single-use tickets, login throttling, invite-only supervisor signup, headers, photo cleaning."""
+"""Single-use tickets, login throttling, invite-only supervisor signup, headers, photo cleaning."""
 
 import io
 

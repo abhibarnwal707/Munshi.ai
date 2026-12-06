@@ -1,4 +1,4 @@
-"""Drive /ws/live with typed turns (improvement B): checks the agent's tool sequence without audio.
+"""Drive /ws/live with typed turns: checks the agent's tool sequence without audio.
 
 Usage: uv run python scripts/text_scenario.py [--url ws://localhost:8080/ws/live?site=PNQ-B] beat1|nahi|tamil|...
 Each scenario is a list of user turns; we wait for turn_complete after each and print transcripts + tools.

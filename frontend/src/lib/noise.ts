@@ -1,4 +1,4 @@
-// Demo mode (improvement F): a site-noise generator played through the speakers so the noise is physically present,
+// Demo mode: a site-noise generator played through the speakers so the noise is physically present,
 // plus a mic dB meter. Layers: diesel/mixer rumble (brown noise), jackhammer bursts, angle grinder, reversing beeper.
 export class SiteNoise {
   private ctx: AudioContext | null = null

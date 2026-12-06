@@ -33,7 +33,7 @@ self.addEventListener('fetch', (e) => {
   }
 })
 
-// ---- Web Push: approval alerts reach the PM with the tab closed or the phone locked (NEXT_PHASE 3.2)
+// ---- Web Push: approval alerts reach the PM with the tab closed or the phone locked
 self.addEventListener('push', (e) => {
   let d = {}
   try { d = e.data ? e.data.json() : {} } catch { d = { title: 'AI Munshi', body: e.data ? e.data.text() : '' } }

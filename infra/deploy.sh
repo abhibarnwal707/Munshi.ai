@@ -2,7 +2,7 @@
 # Build with Cloud Build and deploy to Cloud Run (WebSockets: 60-min timeout, session affinity).
 # Prereqs: infra/setup.sh ran; Cloud SQL instance munshi-db + secret munshi-db-url exist (infra/db.sh).
 # Usage: bash infra/deploy.sh [min_instances]   (use 1 only on demo day)
-# max-instances=1: live sessions, the event bus and approval fan-out are in process memory (docs/decisions.md).
+# max-instances=1: live sessions, the event bus and approval fan-out are in process memory (docs/architecture.md).
 # Needs secret munshi-demo-pin (random, not the GRN number):
 #   python3 -c "import secrets;print(secrets.token_urlsafe(12),end='')" | gcloud secrets create munshi-demo-pin --data-file=-
 set -euo pipefail

@@ -460,7 +460,7 @@ async def basket(db: AsyncSession, session_id: str) -> list[dict[str, Any]]:
     return out
 
 
-# --------------------------------------------------------------------------- commit (improvement A)
+# --------------------------------------------------------------------------- commit
 
 
 def _has_negation(text: str) -> bool:

@@ -50,3 +50,5 @@ eval/testset/cases_real*.jsonl
 # internal working notes (dev log, review notes, failure analysis): kept locally, not published
 docs/internal/
 eval/results-archive/
+# AI build instructions (local only)
+CLAUDE.md

@@ -20,7 +20,7 @@ const EXC_LABEL: Record<string, string> = {
   LOW_CONFIDENCE_FIELD: 'Re-check', ITEM_MISMATCH: 'Item mismatch', EXCESS: 'Excess', NO_OPEN_PO: 'No PO',
 }
 
-/** Improvement G: show what changed after a correction, e.g. ~~4471~~ 4417. */
+/** Show what changed after a correction, e.g. ~~4471~~ 4417. */
 function Diff({ now, before }: { now: any; before?: any }) {
   if (before == null || before === now) return <>{now}</>
   return (<><s className="mr-2 font-normal text-negative/70 decoration-2">{before}</s><span>{now}</span></>)

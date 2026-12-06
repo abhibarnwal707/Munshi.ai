@@ -2,7 +2,7 @@
 
   uv run --project backend python eval/import_real.py /path/to/recordings
 
-File names: <speaker>_<promptid>_<quiet|noisy>.<m4a|wav|mp3|aac>   e.g. abhishek_H03_quiet.m4a (see eval/record/PROMPTS.md)
+File names: <speaker>_<promptid>_<quiet|noisy>.<m4a|wav|mp3|aac>   e.g. abhishek_H03_quiet.m4a (recorded through the /record page)
 - converts to 16 kHz mono WAV with macOS `afconvert` (or ffmpeg if installed) into eval/audio/real/
 - builds eval/testset/cases_real.jsonl from eval/testset/real_prompts.jsonl (ground truth per prompt id)
 - synthesises the follow-up replies (confirm / corrections) with Cloud TTS, labelled synthetic: only the first

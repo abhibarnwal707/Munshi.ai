@@ -6,7 +6,7 @@ One Cloud Run service (`munshi`, `us-central1`, **one instance**) serves the Rea
 flowchart LR
   subgraph Phone["Supervisor phone (PWA, /site)"]
     MIC["Mic → AudioWorklet<br/>16 kHz PCM (FIR resampler)"]
-    UI["Transcript · read-back card<br/>HAAN / NAHI overlay"]
+    UI["Transcript · read-back slip<br/>हाँ / नहीं buttons"]
     SW["Service worker<br/>app shell + Web Push"]
     IDB[("IndexedDB<br/>offline entries")]
   end
@@ -55,7 +55,7 @@ flowchart LR
 1. The phone gets a 30-second single-use ticket and opens `/ws/live`; a cached TTS greeting plays at once while the Live session warms up.
 2. Mic audio (16 kHz PCM, browser resampler or the worklet's FIR) streams to Gemini Live through ADK. Input and output transcription are on.
 3. The model calls BLOCKING tools: `read_challan` (Flash, prefetched on upload) and `match_delivery` (fuzzy match, PO/schedule lookup, 12 exception rules → `next_action`). A draft GRN is created.
-4. The model reads back (challan digit by digit). The server sends `await_confirm`; the phone shows HAAN / NAHI. If nothing is heard 7 s after playback ends, Munshi asks "Haan ya nahi?" (at most twice).
+4. The model reads back (challan digit by digit). The server sends `await_confirm`; the हाँ / नहीं buttons on the read-back slip turn active. If nothing is heard 7 s after playback ends, Munshi asks "Haan ya nahi?" (at most twice).
 5. `commit_entry` posts only if the **user's own transcript** is a clear yes with no conflicting number, or the user tapped HAAN on the read-back card. Numbers come from an atomic counter; ledgers are append-only.
 6. Approval-type exceptions create an approval, Web Push the site PM, and are escalated by a Scheduler sweep (15 min reminder, 45 min backup approver). The PM's decision is spoken back in the live session.
 

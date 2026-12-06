@@ -1,4 +1,4 @@
-"""Phase 1.7: token accounting, numpy VAD RMS, DUPLICATE_PHOTO, and tap-confirm needs explicit draft ids."""
+"""Token accounting, numpy VAD RMS, DUPLICATE_PHOTO, and tap-confirm needs explicit draft ids."""
 
 import io
 import json

@@ -5,7 +5,7 @@
 
     BLOCK > CLARIFY > ESCALATE > POST_WITH_APPROVAL > PROCEED
 
-Shortage policy (decided 2026-11-29, see docs/decisions.md): the received quantity is posted immediately;
+Shortage policy (docs/design-decisions.md): the received quantity is posted immediately;
 a shortage above the auto-accept value goes to the PM. Below it, it's auto-accepted with a note (plan F5).
 """
 
@@ -494,7 +494,7 @@ def evaluate_grn(line_inputs: list[RuleInput]) -> GRNEvaluation:
                          auto_accepted=sorted({t.value for ev in evs for t in ev.auto_accepted}))
 
 
-# --------------------------------------------------------------------------- confirmation guard (improvement A)
+# --------------------------------------------------------------------------- confirmation guard
 
 # Strong affirmatives: enough on their own.
 _AFFIRM = {

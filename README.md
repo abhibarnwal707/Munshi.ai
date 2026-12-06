@@ -14,7 +14,7 @@ Every step is visible in a live action log with latency.
 > Build with Google Gemini (YourStory × Google Cloud × Hack2Skill), Problem Statement 2: voice-driven agentic workflow.
 
 **Live demo:** https://munshi-2yg7nwjczq-uc.a.run.app (`/site` supervisor · `/pm` approvals · `/console` ops console)
-**Demo video:** to be linked here (script: [`docs/demo-script.md`](docs/demo-script.md))
+**Demo video:** https://youtu.be/y7xys4EQrVA
 
 ---
 
@@ -22,7 +22,7 @@ Every step is visible in a live action log with latency.
 
 | Ask | Where |
 |---|---|
-| Live **mid-sentence corrections** under loud construction noise | Demo beat 1 + 3; `/console` noise generator with dB meter; corrections struck through on the read-back card |
+| Live **mid-sentence corrections** under loud construction noise | [Demo video](https://youtu.be/y7xys4EQrVA): a correction mid-sentence and an interruption during the read-back, in site noise; corrections are struck through on the read-back slip; `/console` noise generator with a dB meter |
 | **Validate number accuracy in noise** | [`docs/eval-report.md`](docs/eval-report.md): every clip is streamed through the real live pipeline. **Real voices** (consented speakers, own phones): numbers correct **97.5% [94.6, 98.8]** on first pass, **94.9% [91.3, 97.1]** after read-back; **100.0% [94.2, 100.0]** for clips recorded in real background noise. Frozen test set of 76 code-switched utterances in construction noise (3 seeds, n=377): first pass **96.3% [94.7, 97.4]**, **0 false commits**. |
 | Native audio, sub-second turn-taking | Gemini Live audio-to-audio; latency chip per turn; p50/p95 on the console (measured, includes a deliberate 1 s end-of-sentence pause) |
 | Tool calling, multi-step orchestration, HITL, transaction safety | `read_challan → match_delivery → (read-back) → commit_entry → request_approval → PM decision spoken back`; all write tools **BLOCKING** |
@@ -36,7 +36,7 @@ flowchart LR
     P["PM phone<br/>approve / reject"]
   end
   subgraph CR["Cloud Run: one service"]
-    WS["/ws/live<br/>ADK run_live bridge"] --> A["ADK agent 'Munshi'<br/>10 BLOCKING tools"]
+    WS["/ws/live<br/>ADK run_live bridge"] --> A["ADK agent 'Munshi'<br/>13 BLOCKING tools"]
     A --> D["Domain layer (Python)<br/>rules · 2-phase commit · undo"]
     API["REST + SSE action log"]
   end
@@ -46,7 +46,7 @@ flowchart LR
   A --> V["Gemini Flash<br/>challan vision, JSON schema"]
   D --> SQL[("Cloud SQL Postgres<br/>mock ERP, append-only ledgers")]
   API --> FS[("Firestore action_log")]
-  D --> PS["Pub/Sub munshi-exceptions"]
+  API --> PS["Pub/Sub → BigQuery<br/>(de-identified)"]
   S2[("Cloud Storage photos")]
   A --> S2
 ```
@@ -76,13 +76,14 @@ flowchart LR
   - "photo le lo" opens the camera hands-free.
   - Haptic outcome patterns.
   - "aaj kya aaya?" daily summary.
-- **Confirmation mode for noise:** after a read-back the phone shows two huge HAAN / NAHI buttons (haptic + earcon, mic gain boost); if no answer is heard within 7 s of the read-back ending, Munshi asks only "Haan ya nahi?", at most twice.
+- **Confirmation in noise:** after the read-back, **हाँ / नहीं** buttons on the read-back slip turn active (with a haptic + earcon cue and a mic gain boost), so the supervisor can say "haan" or tap. If no answer is heard within 7 s of the read-back ending, Munshi asks only "Haan ya nahi?", at most twice.
+- **Listening control:** hold-to-talk (Space on a laptop, hold the mic on a phone), and listening pauses automatically when the supervisor switches to another tab or window, so nothing said elsewhere becomes an entry.
 - **Offline capture:** with no network, `/site` still opens (service worker) and records each entry (voice + challan photo + GPS) on the phone. On reconnect it uploads, Gemini Flash extracts it, the same rules make **drafts**, and Munshi reads them back in the next live session. Nothing recorded offline is posted without a yes.
 - **PM alerts with the app closed:** Web Push to the PM on every approval, deep-linked to the card; unanswered approvals are re-notified after 15 min and escalated to a backup approver after 45 min (Cloud Scheduler sweep).
 - **Material issue by voice:** "Ramesh mistri ko 30 bag cement diya" → read-back → yes → stock goes down (refused if more than in stock; undo writes a compensating row), so days-of-stock reflects real use.
 - **Daily bilingual site report** (office language + the site's language): numbers from the ledger, prose from Gemini Flash, and every number in the prose checked against the ledger before it is shown.
 - **Site isolation and hardening:** every endpoint and the live event stream are scoped to the caller's site; single-use socket tickets; invite-only supervisor signup; Alembic migrations; CI with tests, type checks, dependency audits and a secret scan.
-- Ops Console: live action log (every tool call, rule, refused commit, human decision), per-turn latency chart with p50/p95, GRNs, stock, a demo noise generator with a mic dB meter, and a demo checklist.
+- **Ops Console:** live action log (every tool call, rule, refused commit and human decision) with a story view and a tool-call/latency view, the live entry route, p50/p95 latency split into end-of-turn wait, tools and model, today's deliveries against the PO schedule, stock days left, goods receipts, audit trail, and a site-noise generator with a mic dB meter.
 
 ## Data foundation and "Ask Munshi" (governed analytics, multi-agent)
 
@@ -130,7 +131,18 @@ Auth uses Vertex AI with Application Default Credentials locally and the `munshi
 
 ## Repo map
 
-`backend/app/live/ws.py` (live bridge) · `backend/app/agent/` (agent, prompt, tools) · `backend/app/domain/` (numbers, units, matching, rules, ledger) · `frontend/src/` (PWA: AudioWorklets, views) · `eval/` (test set, TTS, noise, runner, report) · `infra/` (setup, db, deploy) · `docs/` (architecture, decisions, eval report, demo script, security, testing)
+| Path | What |
+|---|---|
+| `backend/app/live/ws.py` | `/ws/live`: ADK `run_live` bridge, audio framing, confirmation guard, resume |
+| `backend/app/agent/` | the Munshi agent, prompt, site-context priming, tools; the Ask Munshi analyst |
+| `backend/app/domain/` | number parser, units, fuzzy matching, exception rules, two-phase ledger |
+| `backend/app/services/` | vision, approvals and escalation, Web Push, offline queue, daily report, exports, analytics |
+| `backend/alembic/` | database migrations |
+| `frontend/src/` | React PWA: `/site`, `/pm`, `/console`; AudioWorklets in `frontend/public/worklets/` |
+| `eval/` | test set, TTS, noise mixing, live-pipeline runner, report, challan vision eval |
+| `infra/` | GCP setup, database, deploy, scheduler, push, search, analytics |
+| `agent_engine/` | Ask Munshi packaged for Vertex AI Agent Engine |
+| `docs/` | [architecture](docs/architecture.md) · [design decisions](docs/design-decisions.md) · [eval report](docs/eval-report.md) · [security](docs/security.md) · [analyst eval](docs/analyst-eval.md) · [BigQuery benchmark](docs/bigquery-benchmark.md) |
 
 ## Integrations (built)
 - **Tally Prime / SAP:** `/pm` → Report → download posted GRNs as a Tally XML import (Receipt Note vouchers) or an SAP goods-receipt CSV (movement type 101), payment holds included. The formats follow the documented import layouts; they have not been tested against a live Tally or SAP system.

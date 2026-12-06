@@ -1,4 +1,4 @@
-"""Ground truth for the real-voice recording sheet (eval/record/PROMPTS.md) -> eval/testset/real_prompts.jsonl.
+"""Ground truth for the real-voice prompts read on the /record page -> eval/testset/real_prompts.jsonl.
 Only entry prompts (deliveries, attendance) are scored; control phrases (haan / nahi / undo) are used as follow-ups.
 Run: python eval/real_prompts.py"""
 import json

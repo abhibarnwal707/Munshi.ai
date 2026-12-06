@@ -1,4 +1,4 @@
-# Price table for cost-per-transaction figures. NEVER hardcode prices in code (CLAUDE.md §11).
+# Price table for cost-per-transaction figures. Prices live here, never in code.
 # STATUS: VERIFIED for model prices. Source: Google Cloud Billing Catalog API (cloudbilling.googleapis.com,
 # service C7E2-9256-1C43 "Vertex AI"), list prices, effective 2026-12-06, fetched 2026-12-06 in USD and INR.
 # Infra per entry is still an ESTIMATE (Cloud Run + Cloud SQL time is not priced per token).
