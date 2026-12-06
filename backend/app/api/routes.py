@@ -610,6 +610,15 @@ async def pilot_upload(k: str = Form(...), speaker: str = Form(...), prompt_id: 
     return {"ok": True, "key": key}
 
 
+@router.get("/analytics/looker-link")
+async def looker_link(_: User = Depends(require_role("pm", "admin"))) -> dict[str, Any]:
+    """One-click Looker Studio dashboard over the curated, de-identified BigQuery views (Linking API)."""
+    from app.services import looker
+
+    s = get_settings()
+    return {"url": looker.link(s.google_cloud_project, s.bq_dataset), "views": [v for v, _ in looker.VIEWS]}
+
+
 @router.get("/photos/{pid}")
 async def get_photo(pid: str, me: User = Depends(current_user)) -> Response:
     meta = await photos.photo_meta(pid)

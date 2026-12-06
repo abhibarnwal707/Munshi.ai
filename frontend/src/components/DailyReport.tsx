@@ -45,6 +45,9 @@ export function DailyReport() {
       )}
       {!r && !busy && <div className="text-center text-sm text-muted">No report yet today.</div>}
       <div className="print:hidden rounded-2xl bg-card p-4 shadow-sm">
+        <button className="mb-3 w-full rounded-xl bg-[#4285F4] py-3 font-bold text-white" onClick={async () => {
+          try { window.open((await api<{ url: string }>('/api/analytics/looker-link')).url, '_blank', 'noopener') } catch (e) { setErr((e as Error).message) }
+        }}>📊 Open the dashboard in Looker Studio</button>
         <div className="mb-2 text-sm font-bold uppercase tracking-wide text-ink-2">Send to accounts (last 30 days, posted GRNs)</div>
         <div className="flex gap-2">
           {[['tally', 'Tally Prime XML'], ['sap', 'SAP GR CSV']].map(([f, label]) => (

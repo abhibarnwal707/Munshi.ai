@@ -34,3 +34,14 @@ async def test_export_access(client: httpx.AsyncClient) -> None:
     pm = await _h(client, "anita@munshi.demo")
     assert (await client.get("/api/export/grns?site=MAA-C", headers=pm)).status_code == 403
     assert (await client.get("/api/export/grns?fmt=xls", headers=pm)).status_code == 400
+
+
+async def test_looker_link(client: httpx.AsyncClient) -> None:
+    from urllib.parse import parse_qs, urlparse
+
+    r = (await client.get("/api/analytics/looker-link", headers=await _h(client, "anita@munshi.demo"))).json()
+    q = parse_qs(urlparse(r["url"]).query)
+    assert r["url"].startswith("https://lookerstudio.google.com/reporting/create?")
+    assert q["ds.ds0.connector"] == ["bigQuery"] and len(r["views"]) == 7 and q["ds.ds6.tableId"] == ["v_eval_accuracy"]
+    assert (await client.get("/api/analytics/looker-link",
+                             headers=await _h(client, "ramesh@munshi.demo"))).status_code == 403
