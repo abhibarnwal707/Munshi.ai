@@ -51,7 +51,7 @@ flowchart LR
   A --> S2
 ```
 
-**The model talks and Python decides.** Gemini extracts and converses. Deterministic, unit-tested Python (`backend/app/domain/`) matches against the PO, evaluates 11 exception rules and returns one `next_action` the agent must follow: `PROCEED | POST_WITH_APPROVAL | CLARIFY | ESCALATE | BLOCK`.
+**The model talks and Python decides.** Gemini extracts and converses. Deterministic, unit-tested Python (`backend/app/domain/`) matches against the PO, evaluates 13 exception rules and returns one `next_action` the agent must follow: `PROCEED | POST_WITH_APPROVAL | CLARIFY | ESCALATE | BLOCK`.
 
 ### Transaction safety (nothing is posted without a real "haan")
 1. `match_delivery` creates a **draft** and a canonical read-back (challan number digit by digit in the user's language).
