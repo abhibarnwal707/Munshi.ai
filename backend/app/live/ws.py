@@ -71,6 +71,18 @@ def pcm_rms(chunk: bytes) -> float | None:
     return float(np.sqrt(np.mean(a.astype(np.float64) ** 2)))
 
 
+def latency_split(total_ms: int, speech_end: float, heard_at: float, tool_ms: float) -> dict[str, int | None]:
+    """End of speech -> first agent audio, split into the parts we can act on:
+    vad_wait (end of speech -> model's final transcript of the turn, a proxy for its end-of-turn decision),
+    tool (blocking tools in this turn), model (the rest: thinking + first audio)."""
+    vad_wait = round((heard_at - speech_end) * 1000) if heard_at and heard_at > speech_end else None
+    tool = round(tool_ms)
+    model = total_ms - tool - (vad_wait or 0)
+    if vad_wait is not None and model < 0:  # transcript arrived late (after audio started): no clean split
+        vad_wait, model = None, total_ms - tool
+    return {"vad_wait_ms": vad_wait, "tool_ms": tool, "model_ms": max(0, model)}
+
+
 def track_usage(usage: dict[str, int], um: Any) -> None:
     """Live usage_metadata is cumulative for the session: keep the max of each counter (never add), and split
     input/output tokens by modality from *_tokens_details."""
@@ -179,7 +191,7 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
     elif greet:
         st.say_system(session_start_event(ctx, lang, who.name))
 
-    vad = {"floor": 300.0, "frames": 0, "last_voice": 0.0, "spoke": False, "awaiting": False}
+    vad = {"floor": 300.0, "frames": 0, "last_voice": 0.0, "spoke": False, "awaiting": False, "heard_at": 0.0}
 
     def server_vad(chunk: bytes) -> None:
         rms = pcm_rms(chunk)
@@ -191,7 +203,9 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
             vad["last_voice"] = time.perf_counter()
             guard["last_activity"] = time.time()
             if vad["frames"] >= 3 and not agent_state["speaking"]:
-                vad["spoke"], vad["awaiting"] = True, True
+                if not vad["awaiting"]:
+                    st.turn_tool_ms = 0.0  # a new user turn starts the tool-time count
+                vad["spoke"], vad["awaiting"], vad["heard_at"] = True, True, 0.0
         else:
             vad["frames"] = 0
             vad["floor"] = vad["floor"] * 0.98 + rms * 0.02
@@ -315,6 +329,8 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
                 t = ev.input_transcription.text
                 final = not ev.partial
                 confirm["since"] = None  # the model heard the user (RMS alone can't tell speech from a jackhammer)
+                if final and vad["awaiting"] and not vad["heard_at"]:
+                    vad["heard_at"] = time.perf_counter()  # proxy for "the model decided the user's turn ended"
                 if final:
                     st.on_user_text(t)
                     bus.publish("user_turn", session_id=sid, site=st.site_code, text=t, via="voice")
@@ -339,12 +355,14 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
                 for p in ev.content.parts:
                     if p.inline_data and p.inline_data.data and (p.inline_data.mime_type or "").startswith("audio"):
                         if vad["awaiting"] and vad["spoke"]:
-                            ms = round((time.perf_counter() - vad["last_voice"]) * 1000)
+                            now_pc = time.perf_counter()
+                            ms = round((now_pc - vad["last_voice"]) * 1000)
                             vad["awaiting"] = vad["spoke"] = False
                             if 0 < ms < 15000:
+                                split = latency_split(ms, vad["last_voice"], vad["heard_at"], st.turn_tool_ms)
                                 bus.publish("latency", session_id=sid, site=st.site_code, turn_id=st.turn_id,
-                                            latency_ms=ms, source="server")
-                                await send_json({"type": "latency", "latency_ms": ms})
+                                            latency_ms=ms, source="server", **split)
+                                await send_json({"type": "latency", "latency_ms": ms, **split})
                         agent_state["speaking"] = True
                         if not agent_speaking:
                             st.on_agent_speaking()

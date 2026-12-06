@@ -78,6 +78,9 @@ def metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
                    "clarification_rate": (clar, n)},
         "latency_p50": pct(50), "latency_p95": pct(95),
         "latency_mean": round(statistics.mean(lats)) if lats else None,
+        "latency_split_p50": {k: (sorted(v)[len(v) // 2] if v else None) for k, v in (
+            (k, [s[f"{k}_ms"] for r in rows for s in r.get("latency_split", []) if s.get(f"{k}_ms") is not None])
+            for k in ("vad_wait", "tool", "model"))},
     }
 
 
@@ -205,7 +208,9 @@ def write_report(runs: list[Path], rows: list[dict[str, Any]]) -> None:
                                         for r in runs if (r / 'config.json').exists()})) + " (frozen in "
         "`eval/testset/split.json`; reported numbers come from `test`, tuning uses `dev`).",
         f"- Latency, end of user speech → first agent audio: p50 {ms(m.get('latency_p50'))}, p95 {ms(m.get('latency_p95'))} "
-        "(includes the deliberate 1 s end-of-sentence pause).",
+        "(includes the deliberate 1 s end-of-sentence pause)."
+        + (lambda sp: f" Server split (p50): wait for end of turn {ms(sp['vad_wait'])}, tools {ms(sp['tool'])}, "
+                      f"model {ms(sp['model'])}." if sp and sp.get("model") is not None else "")(m.get("latency_split_p50")),
         "",
         *(lambda c: [f"- Estimated model + infra cost per completed entry (voice-only): **${c['usd']:.4f} ≈ ₹{c['inr']:.2f}** "
                      f"(measured mean {c['tokens_in']:,} input / {c['tokens_out']:,} output tokens per session × price table "

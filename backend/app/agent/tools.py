@@ -88,6 +88,7 @@ def logged(st: SessionState, blocking: bool = True) -> Callable[[ToolFn], Functi
             bus.publish("tool_result", session_id=st.session_id, site=st.site_code, turn_id=st.turn_id,
                         name=fn.__name__, call_id=call["id"], latency_ms=ms, ok=res.get("ok", True),
                         next_action=res.get("next_action"), result=_summary(res))
+            st.turn_tool_ms += ms
             st.outbox.put_nowait({"type": "tool", "name": fn.__name__, "latency_ms": ms, "result": res})
             return res
 

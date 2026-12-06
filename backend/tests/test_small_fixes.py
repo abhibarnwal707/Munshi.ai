@@ -66,3 +66,11 @@ async def test_reused_challan_photo_is_flagged(client: httpx.AsyncClient) -> Non
     assert "DUPLICATE_PHOTO" in types and again["next_action"] == "POST_WITH_APPROVAL"
     assert str(first["grn_no"]) in json.dumps(again)
     assert "DUPLICATE_PHOTO" not in [e["type"] for e in fresh["exceptions"]]
+
+
+def test_latency_split() -> None:
+    from app.live.ws import latency_split
+
+    assert latency_split(2100, 10.0, 11.0, 300) == {"vad_wait_ms": 1000, "tool_ms": 300, "model_ms": 800}
+    assert latency_split(900, 10.0, 0.0, 0) == {"vad_wait_ms": None, "tool_ms": 0, "model_ms": 900}
+    assert latency_split(1000, 10.0, 12.0, 0)["vad_wait_ms"] is None  # transcript after audio: no fake split

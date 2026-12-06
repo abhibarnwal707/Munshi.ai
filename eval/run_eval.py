@@ -141,6 +141,10 @@ async def run_job(case: dict[str, Any], snr: float | None, port: int, bank: np.n
                     state["audio_bytes"] += len(m)
                     continue
                 ev = json.loads(m)
+                if ev["type"] == "latency" and "model_ms" in ev:  # server-side split of each turn's latency
+                    rec.setdefault("latency_split", []).append({k: ev.get(k) for k in ("latency_ms", "vad_wait_ms",
+                                                                                       "tool_ms", "model_ms")})
+                    continue
                 if ev["type"] == "usage":
                     rec["usage"] = {k: max(rec.get("usage", {}).get(k) or 0, ev.get(k) or 0)
                                     for k in ("prompt_tokens", "response_tokens", "total_tokens")}

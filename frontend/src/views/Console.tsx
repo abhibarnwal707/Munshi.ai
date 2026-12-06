@@ -242,7 +242,7 @@ export default function Console() {
           <Kpi icon="🚚" label="Deliveries today" value={k.entries_today ?? 0} sub={`${inr(k.value_today_inr)} received`} tone="bg-ok/15" />
           <Kpi icon="⏳" label="Waiting for PM" value={k.pending_approvals ?? 0} sub="exceptions to approve" tone={k.pending_approvals ? 'bg-warn/20' : 'bg-ink/5'} />
           <Kpi icon="🛡" label="Exceptions caught · 30 days" value={k.exceptions_30d ?? 0} sub={`${inr(k.value_flagged_30d_inr)} at risk, decided`} tone="bg-saffron/15" />
-          <Kpi icon="⏱" label="Response time (p50)" value={fmtMs(k.latency_p50_ms)} sub={k.latency_n ? `p95 ${fmtMs(k.latency_p95_ms)} · ${k.latency_n} turns · incl. 1 s pause` : 'no voice turns yet'} tone="bg-sky-100">
+          <Kpi icon="⏱" label="Response time (p50)" value={fmtMs(k.latency_p50_ms)} sub={k.latency_n ? `p95 ${fmtMs(k.latency_p95_ms)} · ${k.latency_n} turns` + (k.latency_split?.model?.n ? ` · p50 split: wait-for-end ${fmtMs(k.latency_split.vad_wait.p50)}, tools ${fmtMs(k.latency_split.tool.p50)}, model ${fmtMs(k.latency_split.model.p50)}` : ' · incl. 1 s pause') : 'no voice turns yet'} tone="bg-sky-100">
             <Spark vals={k.latencies ?? []} />
           </Kpi>
         </div>

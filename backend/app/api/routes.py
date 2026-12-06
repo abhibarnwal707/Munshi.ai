@@ -592,6 +592,13 @@ async def console_state(site: str | None = None, me: User = Depends(current_user
     lat = [e["latency_ms"] for e in bus.history if e["kind"] == "latency" and e.get("latency_ms")
            and e.get("site") == st.code]
     commits = [e for e in bus.history if e["kind"] == "commit" and e.get("site") == st.code]
+    lat_ev = [e for e in bus.history if e["kind"] == "latency" and e.get("site") == st.code]
+
+    def parts(key: str) -> dict[str, Any]:
+        v = [e[key] for e in lat_ev if e.get(key) is not None]
+        return {"n": len(v), "p50": _pct(v, 50), "p95": _pct(v, 95)}
+
+    split = {k: parts(f"{k}_ms") for k in ("vad_wait", "tool", "model")}
     return {
         "site": {"code": st.code, "name": st.name, "city": st.city},
         "grns": cards, "deliveries": cards, "stock": stock, "today": summary, "plan": plan,
@@ -605,6 +612,7 @@ async def console_state(site: str | None = None, me: User = Depends(current_user
             "latency_n": len(lat), "latency_p50_ms": _pct(lat, 50), "latency_p95_ms": _pct(lat, 95),
             "latency_mean_ms": round(statistics.mean(lat)) if lat else None,
             "latencies": lat[-40:],
+            "latency_split": split,
         },
     }
 

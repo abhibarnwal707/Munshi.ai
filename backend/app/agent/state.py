@@ -42,6 +42,7 @@ class SessionState:
     turn_id: int = 0
     started_at: float = field(default_factory=time.time)
     nonce: str = field(default_factory=lambda: secrets.token_hex(4))  # marks genuine server events
+    turn_tool_ms: float = 0.0  # blocking tool time since the user last spoke (latency split)
     resume_handle: str | None = None  # latest Live API session-resumption handle
     kick: asyncio.Event = field(default_factory=asyncio.Event)  # a reconnect took over this session
     closed: asyncio.Event = field(default_factory=asyncio.Event)
