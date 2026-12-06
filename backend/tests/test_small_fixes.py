@@ -96,3 +96,27 @@ async def test_greeting_clip_cached(client, monkeypatch, tmp_path) -> None:  # t
     pm = (await client.post("/api/auth/login", json={"email": "anita@munshi.demo", "password": "test-demo-pw"})
           ).json()["token"]
     assert (await client.get("/api/greeting", headers={"Authorization": f"Bearer {pm}"})).status_code == 403
+
+
+async def test_health_deep(client, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from types import SimpleNamespace
+
+    from app.db import migrate
+    from app.services import vision
+
+    async def at_head(_e):  # type: ignore[no-untyped-def]
+        return True
+
+    class Models:
+        async def count_tokens(self, **_):  # type: ignore[no-untyped-def]
+            return SimpleNamespace(total_tokens=1)
+
+    monkeypatch.setattr(migrate, "is_at_head", at_head)  # test DBs use create_all, not migrations
+    monkeypatch.setattr(vision, "_client", lambda: SimpleNamespace(aio=SimpleNamespace(models=Models())))
+    pm = (await client.post("/api/auth/login", json={"email": "anita@munshi.demo", "password": "test-demo-pw"})
+          ).json()["token"]
+    r = (await client.get("/api/health/deep", headers={"Authorization": f"Bearer {pm}"})).json()
+    assert r["ok"] and r["db"]["ok"] and r["vertex"]["ok"] and "push" in r["config"]
+    sup = (await client.post("/api/auth/login", json={"email": "ramesh@munshi.demo", "password": "test-demo-pw"})
+           ).json()["token"]
+    assert (await client.get("/api/health/deep", headers={"Authorization": f"Bearer {sup}"})).status_code == 403

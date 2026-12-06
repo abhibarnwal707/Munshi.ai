@@ -107,7 +107,7 @@ From [`docs/eval-report.md`](docs/eval-report.md) and `docs/progress.md`. Number
 | False commits (wrong entry posted) | **0 of 520** |
 | Voice latency, end of speech → first audio | p50 2.12 s, p95 2.56 s (includes the deliberate 1 s pause) |
 | Challan vision (12 photos incl. blurred/rotated) | **12/12** challan no., qty, rate, truck (`eval/vision_eval.py`) |
-| Backend tests | **515 passing** (domain, ledger, site isolation, auth and quotas, confirmation guard (192 cases), offline queue, escalation, reconnect, analyst SQL guardrails); frontend resampler tests run in Node |
+| Backend tests | **516 passing** (domain, ledger, site isolation, auth and quotas, confirmation guard (192 cases), offline queue, escalation, reconnect, analyst SQL guardrails); frontend resampler tests run in Node |
 
 ## Run it
 

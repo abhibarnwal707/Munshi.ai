@@ -77,6 +77,39 @@ async def health() -> dict[str, Any]:
             "vad_silence_ms": s.vad_silence_duration_ms, "vad_end_sensitivity": s.vad_end_sensitivity}
 
 
+@router.get("/health/deep")
+async def health_deep(_: User = Depends(require_role("pm", "admin"))) -> dict[str, Any]:
+    """DB at the migration head, Vertex reachable (token count, no generation cost), scheduler/push configured."""
+    import time as _t
+
+    from app.db import base as _b
+    from app.db import migrate
+
+    s = get_settings()
+    out: dict[str, Any] = {}
+    t0 = _t.perf_counter()
+    try:
+        out["db"] = {"ok": await migrate.is_at_head(_b.engine()), "head": migrate.head()}
+    except Exception as e:
+        out["db"] = {"ok": False, "error": type(e).__name__}
+    out["db"]["ms"] = round((_t.perf_counter() - t0) * 1000)
+    t0 = _t.perf_counter()
+    try:
+        from app.services.vision import _client
+
+        n = (await _client().aio.models.count_tokens(model=s.text_model, contents="ping")).total_tokens
+        out["vertex"] = {"ok": bool(n), "model": s.text_model}
+    except Exception as e:
+        out["vertex"] = {"ok": False, "error": type(e).__name__}
+    out["vertex"]["ms"] = round((_t.perf_counter() - t0) * 1000)
+    from app.services import push
+
+    out["config"] = {"demo_mode": s.demo_mode, "push": push.enabled(), "cron": bool(s.cron_secret),
+                     "pubsub": s.pubsub_enabled, "bigquery": s.bigquery_enabled, "live_model": s.live_model}
+    out["ok"] = out["db"]["ok"] and out["vertex"]["ok"]
+    return out
+
+
 @router.get("/sites")
 async def sites() -> list[dict[str, Any]]:
     async with session_factory()() as db:
