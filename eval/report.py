@@ -289,7 +289,7 @@ def write_report(runs: list[Path], rows: list[dict[str, Any]], barge: list[Path]
         "",
         *(lambda c: [f"- Estimated model + infra cost per completed entry (voice-only): **${c['usd']:.4f} ≈ ₹{c['inr']:.2f}** "
                      f"(measured mean {c['tokens_in']:,} input / {c['tokens_out']:,} output tokens per session × price table "
-                     f"`config/pricing.yaml`, {'verified' if c['verified'] else 'UNVERIFIED deck-assumption prices'}; token count "
+                     f"`config/pricing.yaml`, {'verified list prices (Cloud Billing Catalog, 2026-12-06)' if c['verified'] else 'UNVERIFIED prices'}; token count "
                      "is the largest per-session context reported by the Live API usage metadata)."] if c else [])(cost_per_entry(rows)),
         "",
         *([f"- **Excluded:** {sum(DROP_LOG.values())} runs that never reached the model "

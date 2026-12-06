@@ -1,16 +1,18 @@
-# Price table for cost-per-transaction estimates. NEVER hardcode prices in code (CLAUDE.md §11).
-# STATUS: UNVERIFIED. The Vertex AI pricing page renders client-side and could not be fetched automatically.
-# The values below are the planning assumptions from the idea deck (2026-11-25). Verify on
-# https://cloud.google.com/vertex-ai/generative-ai/pricing and set verified: true with the date.
-verified: false
-as_of: "2026-11-25 (idea-deck assumption)"
-usd_to_inr: 84.0
-live:            # gemini-3.8-live, per 1M tokens
-  input_per_1m_usd: 3.0
-  output_per_1m_usd: 12.0
-vision:          # gemini-3.8-flash challan read, per call (approx.)
-  per_call_usd: 0.002
-infra_per_entry_usd: 0.005   # Cloud Run + Cloud SQL + logs, deck assumption
-analyst:         # gemini-3.8-flash (Ask Munshi), per 1M tokens: UNVERIFIED placeholder, check the pricing page
-  input_per_1m_usd: 0.30
-  output_per_1m_usd: 2.50
+# Price table for cost-per-transaction figures. NEVER hardcode prices in code (CLAUDE.md §11).
+# STATUS: VERIFIED for model prices. Source: Google Cloud Billing Catalog API (cloudbilling.googleapis.com,
+# service C7E2-9256-1C43 "Vertex AI"), list prices, effective 2026-12-06, fetched 2026-12-06 in USD and INR.
+# Infra per entry is still an ESTIMATE (Cloud Run + Cloud SQL time is not priced per token).
+verified: true
+as_of: "2026-12-06 (Cloud Billing Catalog API)"
+usd_to_inr: 92.44            # implied by the catalog's own USD and INR prices for the same SKUs
+live:            # gemini-3.8-live, per 1M tokens. Sessions are audio, so the audio SKUs apply (text SKUs below).
+  input_per_1m_usd: 3.0      # SKU BEAE-85BF-1F6D Live Audio Input  (INR 277.32)
+  output_per_1m_usd: 12.0    # SKU 00E2-05FA-A9DB Live Audio Output (INR 1109.30)
+  text_input_per_1m_usd: 0.75   # SKU 5844-4C37-E093 (INR 69.33)
+  text_output_per_1m_usd: 4.5   # SKU 1374-58E5-498B (INR 415.99)
+vision:          # gemini-3.8-flash challan read: ~1,450 input tokens (image + prompt) + ~300 output tokens
+  per_call_usd: 0.0044       # derived: 1450 x 1.50/1M + 300 x 7.50/1M (SKUs 5A4B-8A14-AE05, 90FD-DC5F-DC55)
+infra_per_entry_usd: 0.005   # ESTIMATE: Cloud Run + Cloud SQL + logs per entry (not from the catalog)
+analyst:         # gemini-3.8-flash (Ask Munshi, daily report, offline extraction), per 1M tokens
+  input_per_1m_usd: 1.5      # SKU 2A35-AC68-14D6 Flash Global Text Input  (INR 138.66)
+  output_per_1m_usd: 7.5     # SKU 90FD-DC5F-DC55 Flash Global Text Output (INR 693.31)
