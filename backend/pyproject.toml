@@ -24,6 +24,7 @@ dependencies = [
   "google-cloud-secret-manager>=2.32.0",
   "opentelemetry-sdk>=1.45.2",
   "opentelemetry-exporter-gcp-trace>=1.15.0",
+  "alembic>=1.20.1",
 ]
 
 [dependency-groups]

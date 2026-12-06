@@ -397,15 +397,23 @@ class ResetBody(BaseModel):
 
 
 @router.post("/demo/reset")
-async def demo_reset(body: ResetBody, _: User = Depends(current_user)) -> dict[str, Any]:
-    if body.pin != get_settings().demo_pin:
+async def demo_reset(body: ResetBody, user: User = Depends(require_role("pm", "admin"))) -> dict[str, Any]:
+    """Drop and reseed the demo database. Only in DEMO_MODE, only PMs/admins, only with the secret DEMO_PIN."""
+    import hmac
+
+    from app.config import INSECURE_PINS
+
+    s = get_settings()
+    if not s.demo_mode:
+        raise HTTPException(404)
+    if s.demo_pin in INSECURE_PINS or not hmac.compare_digest(body.pin.encode(), s.demo_pin.encode()):
         raise HTTPException(403, "bad pin")
-    from app.db import base
+    from app.db import base, migrate
     from app.db.seed import seed
     from app.domain.models import SCHEMA_VERSION, AppMeta
 
     await base.drop_all()
-    await base.create_all()
+    await migrate.upgrade(base.engine())
     async with session_factory()() as db:
         await seed(db)
         db.add(AppMeta(key="schema_version", value=SCHEMA_VERSION))

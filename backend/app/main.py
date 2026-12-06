@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select
 
 from app.api.routes import router as api_router
-from app.config import get_settings
+from app.config import check_startup, get_settings
 from app.db import base
 from app.domain.models import Site
 from app.live.ws import router as live_router
@@ -25,31 +25,39 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     s = get_settings()
+    check_startup(s, dict(os.environ))
     os.environ.setdefault("GOOGLE_CLOUD_PROJECT", s.google_cloud_project)
     os.environ.setdefault("GOOGLE_CLOUD_LOCATION", s.google_cloud_location)
     os.environ.setdefault("GOOGLE_GENAI_USE_VERTEXAI", "true" if s.google_genai_use_vertexai else "false")
     factory = base.init_engine(s.database_url)
+    from app.db import migrate
     from app.db.seed import seed
     from app.domain.models import SCHEMA_VERSION, AppMeta
 
-    # demo DB migration strategy: if the stored schema version differs, rebuild and reseed (no Alembic in 3 days)
-    version = None
-    try:
-        async with factory() as db:
-            row = await db.get(AppMeta, "schema_version")
-            version = row.value if row else None
-    except Exception:
+    log = logging.getLogger("munshi")
+    if s.demo_mode:
+        # demo DB only: a changed demo schema version drops and reseeds the whole database
         version = None
-    if version != SCHEMA_VERSION:
-        logging.getLogger("munshi").warning("schema %s -> %s: rebuilding demo database", version, SCHEMA_VERSION)
-        await base.drop_all()
-    await base.create_all()
-    async with factory() as db:
-        if not (await db.execute(select(func.count(Site.id)))).scalar_one():
-            await seed(db)
-        if await db.get(AppMeta, "schema_version") is None:
-            db.add(AppMeta(key="schema_version", value=SCHEMA_VERSION))
-            await db.commit()
+        try:
+            async with factory() as db:
+                row = await db.get(AppMeta, "schema_version")
+                version = row.value if row else None
+        except Exception:
+            version = None
+        if version != SCHEMA_VERSION:
+            log.warning("DEMO_MODE: schema %s -> %s, rebuilding the demo database", version, SCHEMA_VERSION)
+            await base.drop_all()
+        await migrate.upgrade(base.engine())
+        async with factory() as db:
+            if not (await db.execute(select(func.count(Site.id)))).scalar_one():
+                await seed(db)
+            if await db.get(AppMeta, "schema_version") is None:
+                db.add(AppMeta(key="schema_version", value=SCHEMA_VERSION))
+                await db.commit()
+    elif not await migrate.is_at_head(base.engine()):
+        # never drop data outside demo mode: migrations run in the entrypoint (python -m app.db.migrate)
+        log.error("database is not at migration head %s; run `python -m app.db.migrate`", migrate.head())
+        raise RuntimeError("database schema is out of date")
     if s.firestore_enabled:
         bus.enable_firestore(s.google_cloud_project)
     yield

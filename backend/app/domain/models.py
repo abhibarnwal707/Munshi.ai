@@ -29,7 +29,7 @@ QTY = Numeric(14, 3)
 MONEY = Numeric(14, 2)
 
 
-SCHEMA_VERSION = "4-analyst"  # bump when tables change: the demo DB is rebuilt + reseeded on startup
+SCHEMA_VERSION = "5-access"  # bump when tables change: the demo DB is rebuilt + reseeded on startup
 
 
 class Base(DeclarativeBase):

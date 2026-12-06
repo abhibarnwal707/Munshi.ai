@@ -51,7 +51,9 @@ class Settings(BaseSettings):
     draft_stale_seconds: int = 300
     shortage_auto_accept_inr: Decimal = Decimal(2000)
     require_voice_transcript: bool = True
-    demo_pin: str = "1027"
+    # Demo mode allows reset/reseed and self-signup. Off by default; DEMO_PIN must come from Secret Manager.
+    demo_mode: bool = False
+    demo_pin: str = ""
 
     # --- accounts ---
     auth_secret: str = "dev-only-change-me"  # set AUTH_SECRET on Cloud Run
@@ -72,6 +74,18 @@ class Settings(BaseSettings):
     idle_timeout_seconds: int = 90  # no user speech -> close the live session
     off_topic_limit: int = 3  # consecutive off-topic turns -> end session
     default_site_code: str = "PNQ-B"
+
+
+INSECURE_PINS = {"", "1027", "0000", "1234"}
+DEV_AUTH_SECRET = "dev-only-change-me"
+
+
+def check_startup(s: Settings, env: dict[str, str]) -> None:
+    """Refuse to start with settings that are unsafe on a public URL."""
+    if s.demo_mode and s.demo_pin in INSECURE_PINS:
+        raise RuntimeError("DEMO_MODE=true needs a non-default DEMO_PIN (set it from Secret Manager)")
+    if env.get("K_SERVICE") and s.auth_secret == DEV_AUTH_SECRET:
+        raise RuntimeError("AUTH_SECRET is the dev default on Cloud Run; set it from Secret Manager")
 
 
 @lru_cache
