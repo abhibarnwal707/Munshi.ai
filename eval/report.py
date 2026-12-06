@@ -197,6 +197,8 @@ def main() -> None:
     ap.add_argument("runs", nargs="*")
     ap.add_argument("--compare", action="store_true")
     ap.add_argument("--write", action="store_true", help="write docs/eval-report.md")
+    ap.add_argument("--barge", nargs="*", default=[], help="barge-in run dirs (reported separately)")
+    ap.add_argument("--talker", nargs="*", default=[], help="competing-talker run dirs (reported separately)")
     a = ap.parse_args()
     runs = [Path(r) for r in a.runs] or sorted((ROOT / "results").glob("run-*"))[-1:]
     print(HEADER)
@@ -212,10 +214,37 @@ def main() -> None:
     print()
     print(table(rows))
     if a.write:
-        write_report(runs, rows)
+        write_report(runs, rows, [Path(x) for x in a.barge], [Path(x) for x in a.talker])
 
 
-def write_report(runs: list[Path], rows: list[dict[str, Any]]) -> None:
+def _cfg(r: Path) -> dict[str, Any]:
+    p = r / "config.json"
+    return json.loads(p.read_text()) if p.exists() else {}
+
+
+def extra_sections(barge: list[Path], talker: list[Path]) -> list[str]:
+    out: list[str] = []
+    if barge:
+        brows = [x for r in barge for x in load(r)]
+        bm = barge_metrics(brows)
+        out += ["## Barge-in during the read-back", "",
+                "_Runs: " + ", ".join(f"`{r.name}`" for r in barge) + ". The supervisor states a wrong challan, then "
+                "interrupts Munshi's read-back 300–1500 ms in with the right one (`eval/build_barge.py`)._", "",
+                f"- {barge_line(bm)}" if bm else "- no data",
+                "- Stop time = start of the interrupting clip → the server's `interrupted` event; it includes the Live "
+                "API's own speech detection in noise. Target < 400 ms.", ""]
+    if talker:
+        trows = [x for r in talker for x in load(r)]
+        snr = sorted({str(_cfg(r).get("talker_snr")) for r in talker})
+        out += ["## Competing talker (another person saying different numbers)", "",
+                "_Runs: " + ", ".join(f"`{r.name}`" for r in talker) + f"; second speaker at {', '.join(snr)} dB on "
+                "top of the site noise._", "", HEADER, *[summary_line(r.name, metrics(load(r))) for r in talker], "",
+                table(trows), ""]
+    return out
+
+
+def write_report(runs: list[Path], rows: list[dict[str, Any]], barge: list[Path] | None = None,
+                 talker: list[Path] | None = None) -> None:
     by_variant = defaultdict(list)
     for r in rows:
         by_variant[r["variant"]].append(r)
@@ -253,16 +282,21 @@ def write_report(runs: list[Path], rows: list[dict[str, Any]]) -> None:
         "",
         "- **Test set:** `eval/testset/cases.jsonl`, 130 utterances: Hindi (Devanagari), Hinglish, Tamil (script), "
         "Tanglish, English; deliveries (incl. mid-sentence corrections and sound-alike numbers like 13/30, 17/70) and "
-        "attendance. Ground truth per case.",
-        "- **Audio:** Google Cloud TTS (Chirp3-HD + WaveNet voices, male/female, rate 0.92–1.15). Real team recordings: "
-        "TBD (to be added under `eval/audio/real/`).",
+        "attendance. Ground truth per case. Frozen split (`eval/testset/split.json`, seed 20261206): 54 dev cases "
+        "used for tuning, **76 test cases used only for these numbers**.",
+        "- **Repeats:** " + (", ".join(sorted({f"seed {_cfg(r).get('seed', 0)}" for r in runs})) or "one run")
+        + " (different noise windows per seed); intervals are Wilson 95% CIs over all runs pooled; a target is "
+        "called met only if the whole interval is above it.",
+        "- **Audio:** Google Cloud TTS (Chirp3-HD + WaveNet voices, male/female, rate 0.92–1.15). **No real human "
+        "voices are in these numbers yet**; the human pilot (`docs/field-feedback.md`) is pending.",
         "- **Noise:** self-generated construction noise (mixer rumble, jackhammer bursts, grinder, reversing beeper, "
         "crowd), mixed at the listed SNR against active-speech RMS. The noise **keeps playing after the speech**, so the "
         "model's VAD must find the end of the sentence inside the noise. No browser noise suppression is applied "
         "(conservative: the real app adds it).",
         "- **Pipeline:** each clip is streamed in real time (50 ms chunks) through the same `/ws/live` → ADK → "
         "`gemini-3.8-live` path, VAD config and tools as production. A simulated supervisor confirms only a correct "
-        "read-back and otherwise speaks a correction (max 5 rounds).",
+        "read-back and otherwise speaks a correction (max 5 rounds); if Munshi asks again (\"Haan ya nahi?\") it "
+        "says yes again, at most twice (harness v3).",
         "- **Metrics:** first-pass = values in the first tool call; after read-back = values actually committed; "
         "false commit = anything posted with wrong values or without the confirm clip.",
         "",
@@ -282,8 +316,10 @@ def write_report(runs: list[Path], rows: list[dict[str, Any]]) -> None:
         "",
         "## Where it fails and what we did",
         "",
-        "See `docs/progress.md` (P7) for the iteration log. Analysis TBD after the full run.",
+        "Per-run failure classes are in [`docs/failure-analysis.md`](failure-analysis.md) "
+        "(`eval/failure_analysis.py`); the iteration log with every A/B is in `docs/progress.md`.",
         "",
+        *extra_sections(barge or [], talker or []),
     ]
     (ROOT.parent / "docs" / "eval-report.md").write_text("\n".join(lines))
     print("wrote docs/eval-report.md")
