@@ -114,7 +114,7 @@ export default function PM() {
           )}
           {pending.map((a) => (
             <article key={a.approval_id} id={`ap-${a.approval_id}`} className={`slide-in cut-br overflow-hidden bg-surface ${focusId === a.approval_id ? 'outline outline-2 outline-signal' : ''}`}>
-              <div className="h-1.5 bg-warning" aria-hidden="true" />
+              <div className="h-1.5 bg-amber" aria-hidden="true" />
               <div className="p-4">
                 <div className="flex items-start justify-between gap-3">
                   <h2 className="text-[17px] font-semibold leading-snug">{a.approval.reasons.map((r: string) => REASON[r]?.label ?? r).join(' · ')}</h2>

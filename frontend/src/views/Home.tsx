@@ -12,7 +12,7 @@ const roles: { to: string; title: string; sub: string; icon: IconName; device: s
 function ExampleSlip() {
   return (
     <div className="cut-br overflow-hidden bg-surface" aria-label="Example read-back">
-      <div className="h-1.5 bg-warning" aria-hidden="true" />
+      <div className="h-1.5 bg-amber" aria-hidden="true" />
       <div className="p-5">
         <div className="flex items-center justify-between"><span className="spec">Goods receipt · example</span><span className="rounded-[3px] bg-warn-bg px-2 py-0.5 text-xs font-semibold text-warn-ink">Needs PM approval</span></div>
         <div className="mt-3 bg-ground px-3 py-2.5">

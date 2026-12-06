@@ -1,6 +1,6 @@
 // App-shell service worker: /site opens with no network. API calls, the live socket and SSE are never cached
 // (entries recorded offline go to IndexedDB and are uploaded by the page when the network returns).
-const CACHE = 'munshi-shell-v2'
+const CACHE = 'munshi-shell-v3'
 const SHELL = ['/', '/site', '/manifest.webmanifest', '/favicon.svg', '/icons/icon-192.png', '/icons/icon-512.png',
   '/worklets/capture.js', '/worklets/playback.js']
 

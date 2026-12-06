@@ -56,11 +56,12 @@ export function ReadbackCard({ card, onConfirm, onUndo, onClose }: {
   if (card.kind === 'posted') {
     const nos = card.posted?.grn_nos ?? [card.posted?.grn_no]
     title = nos.length > 1 ? `GRN ${nos.map((n: number) => '#' + n).join(', ')}` : `GRN #${nos[0]}`
-    state = pendingPM ? { label: 'Posted · PM approval pending', tone: 'warning' } : { label: 'Posted', tone: 'positive' }
+    state = card.approval ? (card.approval.decision === 'approved' ? { label: 'Posted · PM approved', tone: 'positive' } : { label: 'Posted · PM rejected, payment on hold', tone: 'negative' })
+      : pendingPM ? { label: 'Posted · PM approval pending', tone: 'warning' } : { label: 'Posted', tone: 'positive' }
   }
   if (card.kind === 'reversed') { title = `GRN #${card.reversed?.grn_no}`; state = { label: 'Reversed', tone: 'neutral' } }
   if (card.kind === 'blocked') { title = 'Not saved'; state = { label: 'Blocked', tone: 'negative' } }
-  const band = state.tone === 'positive' ? 'bg-positive' : state.tone === 'warning' ? 'bg-warning' : state.tone === 'negative' ? 'bg-negative' : 'hazard'
+  const band = state.tone === 'positive' ? 'bg-positive' : state.tone === 'warning' ? 'bg-amber' : state.tone === 'negative' ? 'bg-negative' : 'hazard'
 
   return (
     <div className="slide-in cut-br overflow-hidden bg-surface" role="region" aria-label={title}>
@@ -103,7 +104,7 @@ export function ReadbackCard({ card, onConfirm, onUndo, onClose }: {
           {card.kind === 'attendance' && (
             <>
               <Row k="Present" v={<span className="tabular">{rb.total}</span>} />
-              {Object.entries(rb.role_counts ?? {}).map(([r, n]) => <Row key={r} k={r} v={<span className="tabular">{String(n)}</span>} />)}
+              {Object.entries(rb.role_counts ?? {}).map(([r, n]) => <Row key={r} k={r.charAt(0).toUpperCase() + r.slice(1)} v={<span className="tabular">{String(n)}</span>} />)}
               <Row k="Absent" v={(rb.absent ?? []).join(', ') || '—'} />
             </>
           )}
@@ -125,15 +126,15 @@ export function ReadbackCard({ card, onConfirm, onUndo, onClose }: {
 
         {card.kind === 'posted' && (
           <div className="mt-3 space-y-2 text-[15px]">
-            {pendingPM ? (
+            {pendingPM && !card.approval ? (
               <div className="rounded-[3px] bg-warn-bg px-3 py-2.5 text-warn-ink">
-                <div className="flex gap-2"><Icon name="clock" size={18} className="mt-0.5" /><span>Sent to the PM: {card.posted!.pending_exceptions.join(', ')}. Munshi will tell you the decision.</span></div>
+                <div className="flex gap-2"><Icon name="clock" size={18} className="mt-0.5" /><span>Sent to the PM: {card.posted!.pending_exceptions.map((x: string) => EXC_LABEL[x] ?? x).join(', ')}. Munshi will tell you the decision.</span></div>
                 {(card.posted!.whatsapp_url ?? card.posted!.results?.find((x: any) => x.whatsapp_url)?.whatsapp_url) && (
                   <a className="press mt-2 flex h-11 items-center justify-center gap-2 rounded-[3px] bg-ink font-semibold text-white" target="_blank" rel="noreferrer"
                     href={card.posted!.whatsapp_url ?? card.posted!.results.find((x: any) => x.whatsapp_url).whatsapp_url}><Icon name="share" size={18} />Also send to the PM on WhatsApp</a>
                 )}
               </div>
-            ) : <div className="flex gap-2 rounded-[3px] bg-pos-bg px-3 py-2.5 text-pos-ink"><Icon name="check" size={18} className="mt-0.5" />Posted to goods receipt, stock and ledger.</div>}
+            ) : !card.approval && <div className="flex gap-2 rounded-[3px] bg-pos-bg px-3 py-2.5 text-pos-ink"><Icon name="check" size={18} className="mt-0.5" />Posted to goods receipt, stock and ledger.</div>}
             {card.approval && (
               <div className={`flex gap-2 rounded-[3px] px-3 py-2.5 font-semibold ${card.approval.decision === 'approved' ? 'bg-positive text-white' : 'bg-negative text-white'}`}>
                 <Icon name={card.approval.decision === 'approved' ? 'check' : 'x'} size={18} className="mt-0.5" />

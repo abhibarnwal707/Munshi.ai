@@ -46,8 +46,8 @@ function reduceFlow(f: Flow, e: BusEvent): Flow {
 }
 
 function FlowGraphic({ f }: { f: Flow }) {
-  const activeBg = { idle: 'bg-ink text-white', ok: 'bg-signal text-white', warn: 'bg-warning text-white', bad: 'bg-negative text-white' }
-  const pmTone = f.pm === 'pending' ? 'bg-warning text-white' : f.pm === 'approved' ? 'bg-positive text-white' : f.pm === 'rejected' ? 'bg-negative text-white' : 'bg-raised text-muted'
+  const activeBg = { idle: 'bg-ink text-white', ok: 'bg-signal text-white', warn: 'bg-amber text-ink', bad: 'bg-negative text-white' }
+  const pmTone = f.pm === 'pending' ? 'bg-amber text-ink' : f.pm === 'approved' ? 'bg-positive text-white' : f.pm === 'rejected' ? 'bg-negative text-white' : 'bg-raised text-muted'
   return (
     <section className="cut-br overflow-hidden bg-surface" aria-label="Live entry">
       <div className="flex items-baseline justify-between px-5 pb-3 pt-4">
@@ -280,7 +280,7 @@ export default function Console() {
                 {(state?.plan ?? []).map((p: any) => (
                   <Gauge key={p.po_no + p.item} label={<><b className="font-semibold">{p.vendor.split(' ')[0]}</b> · {p.item}</>} value={p.received} max={p.due}
                     right={<>{p.received} of {p.due} {p.uom}{p.status === 'fulfilled' ? (p.received < p.due ? <span className="ml-1 font-semibold text-warning">short</span> : <span className="ml-1 text-positive">done</span>) : <span className="ml-1">awaited</span>}</>}
-                    tone={p.status === 'fulfilled' ? (p.received < p.due ? 'bg-warning' : 'bg-ink') : 'bg-steel/50'} />
+                    tone={p.status === 'fulfilled' ? (p.received < p.due ? 'bg-amber' : 'bg-ink') : 'bg-steel/50'} />
                 ))}
               </div>
             </section>
@@ -290,7 +290,7 @@ export default function Console() {
                 {(state?.stock ?? []).map((s: any) => (
                   <Gauge key={s.item} label={s.item} value={s.days_left ?? 0} max={14}
                     right={<>{Number(s.stock).toLocaleString('en-IN')} {s.uom} · <span className={s.days_left < 4 ? 'font-semibold text-negative' : s.days_left < 7 ? 'font-semibold text-warning' : ''}>{s.days_left ?? '—'} d</span></>}
-                    tone={s.days_left < 4 ? 'bg-negative' : s.days_left < 7 ? 'bg-warning' : 'bg-ink'} />
+                    tone={s.days_left < 4 ? 'bg-negative' : s.days_left < 7 ? 'bg-amber' : 'bg-ink'} />
                 ))}
               </div>
             </section>

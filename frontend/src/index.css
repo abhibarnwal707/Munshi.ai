@@ -26,6 +26,7 @@
   --color-positive: #247b50;
   --color-negative: #c4242a;
   --color-warning: #92400e;
+  --color-amber: #e09a00;    /* status band and gauge fill for 'needs attention' (text stays --warning) */
   --color-pos-bg: #dcfae5; --color-pos-ink: #04250e;
   --color-neg-bg: #ffedea; --color-neg-ink: #831c1e;
   --color-warn-bg: #fff4d6; --color-warn-ink: #7a3a06;
