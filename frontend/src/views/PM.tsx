@@ -128,6 +128,8 @@ export default function PM() {
                   <button disabled={busy === a.approval_id} className="h-14 flex-1 rounded-xl bg-bad text-lg font-bold text-white disabled:opacity-50" onClick={() => decide(a, 'rejected')}>Reject</button>
                 </div>
                 <div className="text-center text-[11px] text-muted">Reject = accept the goods but put the vendor's payment on hold</div>
+                <a className="block text-center text-sm font-semibold text-[#128C7E]" target="_blank" rel="noreferrer"
+                  href={`https://wa.me/?text=${encodeURIComponent(`AI Munshi · GRN ${a.grn_no} · ${a.vendor} · challan ${a.challan_no} · ${a.approval.reasons.join(', ')}${a.approval.value_at_risk_inr ? ` · Rs ${a.approval.value_at_risk_inr} at risk` : ''} · ${location.origin}/pm?approval=${a.approval_id}`)}`}>📲 Share on WhatsApp</a>
               </div>
             </div>
           ))}

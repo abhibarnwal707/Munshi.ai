@@ -149,6 +149,7 @@ async def after_commit(st: SessionState, r: dict[str, Any]) -> None:
             bus.publish("substep", session_id=st.session_id, site=st.site_code, name="request_approval", ok=True,
                         detail=", ".join(x["pending_exceptions"]))
             await approvals.request(x["grn_id"], st.site_code, st.session_id)
+            x["whatsapp_url"] = await approvals.whatsapp_link(x["grn_id"], st.base_url)
     bus.publish("ledger_changed", site=st.site_code)
     st.reset_entry()
     st.outbox.put_nowait({"type": "posted", **r})

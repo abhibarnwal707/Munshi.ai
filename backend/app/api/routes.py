@@ -531,6 +531,36 @@ async def consent(me: User = Depends(current_user)) -> dict[str, Any]:
     return {"ok": True, "notice": "v1"}
 
 
+@router.get("/export/grns")
+async def export_grns(fmt: str = "tally", start: str | None = None, end: str | None = None,
+                      site: str | None = None, me: User = Depends(require_role("pm", "admin"))) -> Response:
+    """Posted GRNs for accounts: Tally Prime XML (Receipt Note vouchers) or SAP goods-receipt CSV (mvt 101)."""
+    from datetime import date as _date
+
+    from app.domain import clock as _clock
+    from app.services import erp_export
+
+    st = await resolve_site(me, site)
+    try:
+        d1 = _date.fromisoformat(end) if end else _clock.today_in(st.timezone)
+        d0 = _date.fromisoformat(start) if start else d1 - timedelta(days=30)
+    except ValueError as e:
+        raise HTTPException(400, "dates must be YYYY-MM-DD") from e
+    async with session_factory()() as db:
+        grns = await erp_export.posted_grns(db, st, d0, d1)
+        await ledger.audit(db, st.id, me.name, "erp_export", "site", st.id,
+                           f"{me.name} exported {len(grns)} GRNs ({fmt}, {d0} to {d1})")
+        await db.commit()
+    name = f"munshi-{st.code}-grns-{d0}-{d1}"
+    if fmt == "sap":
+        return Response(erp_export.sap_csv(st, grns), media_type="text/csv",
+                        headers={"Content-Disposition": f'attachment; filename="{name}-sap.csv"'})
+    if fmt != "tally":
+        raise HTTPException(400, "fmt must be tally or sap")
+    return Response(erp_export.tally_xml(st, grns), media_type="application/xml",
+                    headers={"Content-Disposition": f'attachment; filename="{name}-tally.xml"'})
+
+
 @router.get("/photos/{pid}")
 async def get_photo(pid: str, me: User = Depends(current_user)) -> Response:
     meta = await photos.photo_meta(pid)

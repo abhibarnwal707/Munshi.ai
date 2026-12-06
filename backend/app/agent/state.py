@@ -42,6 +42,7 @@ class SessionState:
     turn_id: int = 0
     started_at: float = field(default_factory=time.time)
     nonce: str = field(default_factory=lambda: secrets.token_hex(4))  # marks genuine server events
+    base_url: str = ""  # public origin of this deployment, for links sent outside the app (WhatsApp)
     fresh_readback: bool = False  # a draft was (re)made in this agent turn: its read-back is what the user answers
     turn_tool_ms: float = 0.0  # blocking tool time since the user last spoke (latency split)
     resume_handle: str | None = None  # latest Live API session-resumption handle

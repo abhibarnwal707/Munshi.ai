@@ -2,6 +2,7 @@
 // re-checked against the ledger before it is shown. Print / Save as PDF uses the browser's print dialog.
 import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
+import { token } from '../lib/auth'
 
 type Report = { english: string; local?: string | null; language: string; source: 'model' | 'template'; facts: any; created_at?: string; by?: string }
 
@@ -10,6 +11,14 @@ export function DailyReport() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   useEffect(() => { api<Report>('/api/reports/daily/latest').then(setR).catch(() => {}) }, [])
+
+  async function download(fmt: string) {
+    const r = await fetch(`/api/export/grns?fmt=${fmt}`, { headers: { Authorization: `Bearer ${token()}` } })
+    if (!r.ok) { setErr(`Export failed (${r.status})`); return }
+    const name = /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') ?? '')?.[1] ?? `munshi-${fmt}`
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(await r.blob()), download: name })
+    a.click()
+  }
 
   async function build() {
     setBusy(true); setErr(null)
@@ -35,6 +44,14 @@ export function DailyReport() {
         </article>
       )}
       {!r && !busy && <div className="text-center text-sm text-muted">No report yet today.</div>}
+      <div className="print:hidden rounded-2xl bg-card p-4 shadow-sm">
+        <div className="mb-2 text-sm font-bold uppercase tracking-wide text-ink-2">Send to accounts (last 30 days, posted GRNs)</div>
+        <div className="flex gap-2">
+          {[['tally', 'Tally Prime XML'], ['sap', 'SAP GR CSV']].map(([f, label]) => (
+            <button key={f} className="flex-1 rounded-xl border border-line py-3 font-semibold" onClick={() => download(f)}>⬇ {label}</button>
+          ))}
+        </div>
+      </div>
     </div>
   )
 }

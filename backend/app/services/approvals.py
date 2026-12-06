@@ -162,3 +162,33 @@ async def escalation_sweep(now: Any = None) -> list[dict[str, Any]]:
                     st.say_system("The PM has not decided the exception on this delivery for a while; it was "
                                   "escalated to the backup approver. Tell the supervisor in one short sentence.")
     return [{k: v for k, v in d.items() if k != "payload"} for d in done]
+
+
+# ---------------------------------------------------------------- WhatsApp fallback (no API: a wa.me link the phone opens)
+
+async def whatsapp_link(grn_id: int, base_url: str = "") -> str | None:
+    """Pre-filled WhatsApp message to the site PM for a pending approval. Works without push, without any paid
+    messaging API: the supervisor's phone opens WhatsApp and they press send."""
+    from urllib.parse import quote
+
+    from sqlalchemy import select
+
+    from app.domain.models import GRN, Approval, User, Vendor
+
+    async with session_factory()() as db:
+        ap = (await db.execute(select(Approval).where(Approval.grn_id == grn_id, Approval.status == "pending")
+                               .order_by(Approval.id.desc()))).scalars().first()
+        if ap is None:
+            return None
+        g = await db.get(GRN, grn_id)
+        v = await db.get(Vendor, g.vendor_id) if g else None
+        pm = (await db.execute(select(User).where(User.site_id == ap.site_id, User.role == "pm",
+                                                  User.active.is_(True)).order_by(User.id))).scalars().first()
+    digits = "".join(ch for ch in (pm.phone if pm else "") if ch.isdigit())
+    if len(digits) == 10:
+        digits = "91" + digits  # Indian mobile without country code
+    risk = int(ap.value_at_risk_inr or 0)
+    text = (f"AI Munshi: approval needed for GRN {g.grn_no if g else ''} ({v.name if v else ''}, challan "
+            f"{g.challan_no if g else ''}): {', '.join(ap.reasons)}" + (f", Rs {risk:,} at risk" if risk else "")
+            + f". Open: {base_url}/pm?approval={ap.id}")
+    return f"https://wa.me/{digits}?text={quote(text)}" if digits else f"https://wa.me/?text={quote(text)}"

@@ -145,6 +145,7 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
     st = SessionState(session_id=sid, site_id=site_row.id, site_code=site_row.code, site_name=site_row.name,
                       created_by=who.name, lang=lang)
     st.user_id = who.id
+    st.base_url = f"{'https' if ws.url.scheme == 'wss' else 'http'}://{ws.headers.get('host', '')}"
     if parked:
         resume.restore(st, parked)
     agent = build_agent(st, ctx, lang)

@@ -110,7 +110,12 @@ export function ReadbackCard({ card, onConfirm, onUndo, onClose }: {
       {card.kind === 'posted' && (
         <div className="mt-2 space-y-1 text-[15px]">
           {pendingPM ? (
-            <div className="rounded-lg bg-warn/15 px-3 py-2 text-warn">⏳ PM approval: {card.posted!.pending_exceptions.join(', ')}</div>
+            <div className="rounded-lg bg-warn/15 px-3 py-2 text-warn">⏳ PM approval: {card.posted!.pending_exceptions.join(', ')}
+              {(card.posted!.whatsapp_url ?? card.posted!.results?.find((x: any) => x.whatsapp_url)?.whatsapp_url) && (
+                <a className="mt-2 flex h-11 items-center justify-center rounded-lg bg-[#25D366] font-bold text-white" target="_blank" rel="noreferrer"
+                  href={card.posted!.whatsapp_url ?? card.posted!.results.find((x: any) => x.whatsapp_url).whatsapp_url}>📲 Send to PM on WhatsApp</a>
+              )}
+            </div>
           ) : <div className="rounded-lg bg-ok/10 px-3 py-2 text-ok">✓ Posted to GRN, inventory & ledger</div>}
           {card.approval && (
             <div className={`rounded-lg px-3 py-2 font-semibold ${card.approval.decision === 'approved' ? 'bg-ok text-white' : 'bg-bad text-white'}`}>

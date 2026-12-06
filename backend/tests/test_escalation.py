@@ -100,3 +100,13 @@ async def test_sweep_endpoint_needs_secret(client: httpx.AsyncClient, monkeypatc
     monkeypatch.setattr(get_settings(), "cron_secret", "c-s3cret")
     r = await client.post("/api/approvals/escalation-sweep", headers={"x-cron-secret": "c-s3cret"})
     assert r.status_code == 200 and r.json()["ok"]
+
+
+async def test_whatsapp_fallback_link(client: httpx.AsyncClient) -> None:
+    from urllib.parse import unquote
+
+    ap_id, grn_id = await _shortage()
+    url = await approvals.whatsapp_link(grn_id, "https://munshi.example")
+    assert url is not None and url.startswith("https://wa.me/91")  # the site PM's number
+    text = unquote(url.split("text=", 1)[1])
+    assert "SHORTAGE" in text and f"/pm?approval={ap_id}" in text and "Rs" in text
