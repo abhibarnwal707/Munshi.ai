@@ -42,12 +42,34 @@ def _current(conn: Connection) -> str | None:
     return MigrationContext.configure(conn).get_current_revision()
 
 
+def _legacy_matches_baseline(conn: Connection) -> bool:
+    """A create_all() database can be stamped at the baseline only if it already has every baseline table."""
+    from app.domain.models import Base
+
+    baseline_tables = {"photos", "sites", "users", "grns", "approvals"}  # photos was the last table added pre-Alembic
+    return baseline_tables <= set(inspect(conn).get_table_names()) and set(Base.metadata.tables) >= baseline_tables
+
+
+def _drop_everything(conn: Connection) -> None:
+    from app.db.base import drop_everything_sync
+
+    drop_everything_sync(conn)
+
+
 def _upgrade(conn: Connection) -> None:
+    from app.config import get_settings
+
     tables = set(inspect(conn).get_table_names())
     cfg = _cfg(conn)
     if "alembic_version" not in tables and "sites" in tables:
-        log.warning("legacy schema without alembic_version: stamping baseline %s", BASELINE)
-        command.stamp(cfg, BASELINE)
+        if get_settings().demo_mode:
+            log.warning("DEMO_MODE: legacy pre-Alembic demo database, rebuilding it from the migrations")
+            _drop_everything(conn)
+        elif _legacy_matches_baseline(conn):
+            log.warning("legacy schema without alembic_version: stamping baseline %s", BASELINE)
+            command.stamp(cfg, BASELINE)
+        else:
+            raise RuntimeError("database predates the Alembic baseline and is not in demo mode: migrate it by hand")
     command.upgrade(cfg, "head")
 
 
