@@ -20,6 +20,17 @@ def load(run: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in (run / "results.jsonl").read_text().splitlines() if line]
 
 
+def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float] | None:
+    """Wilson score 95% interval for k successes out of n (well-behaved near 0% and 100%)."""
+    if n <= 0:
+        return None
+    p = k / n
+    d = 1 + z * z / n
+    c = (p + z * z / (2 * n)) / d
+    h = z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5) / d
+    return max(0.0, c - h), min(1.0, c + h)
+
+
 def num_fields(intent: str) -> tuple[str, ...]:
     return ("qty", "challan_no") if intent == "delivery" else ("total", "masons")
 
@@ -62,6 +73,9 @@ def metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "false_commits": false_c,
         "clarification_rate": clar / n,
         "errors": errors,
+        "counts": {"first_pass_number_acc": (first_nums, first_total), "first_pass_entry_acc": (first_ok, n),
+                   "after_readback_number_acc": (after_nums, after_total), "completion": (completed, n),
+                   "clarification_rate": (clar, n)},
         "latency_p50": pct(50), "latency_p95": pct(95),
         "latency_mean": round(statistics.mean(lats)) if lats else None,
     }
@@ -94,6 +108,29 @@ def pc(x: float | None) -> str:
     return "—" if x is None else f"{100 * x:.1f}%"
 
 
+def ci(m: dict[str, Any], key: str) -> tuple[float, float] | None:
+    k, n = m.get("counts", {}).get(key, (0, 0))
+    return wilson(k, n)
+
+
+def pci(m: dict[str, Any], key: str) -> str:
+    """Point estimate with its Wilson 95% CI, e.g. '90.8% [86.9, 93.6]'."""
+    x, c = m.get(key), ci(m, key)
+    return "—" if x is None else pc(x) + (f" [{100 * c[0]:.1f}, {100 * c[1]:.1f}]" if c else "")
+
+
+def verdict(m: dict[str, Any], key: str, target: float) -> str:
+    """Rule: a target is 'met' only if the whole 95% CI is above it."""
+    c = ci(m, key)
+    if c is None:
+        return "no data"
+    if c[0] > target:
+        return "met (95% CI entirely above target)"
+    if c[1] < target:
+        return "NOT met (95% CI entirely below target)"
+    return "not shown (95% CI includes the target)"
+
+
 def ms(x: int | None) -> str:
     return "—" if x is None else f"{x / 1000:.2f} s"
 
@@ -109,14 +146,14 @@ def table(rows: list[dict[str, Any]]) -> str:
             for s in snrs:
                 sub = [r for r in rows if str(r["snr"]) == s and (lang == "ALL" or r["lang"] == lang)]
                 m = metrics(sub)
-                cells.append(fmt(m.get(metric)) + f" <sub>n={m['n']}</sub>" if m["n"] else "—")
+                cells.append(pci(m, metric) + f" <sub>n={m['n']}</sub>" if m["n"] else "—")
             out.append(f"| {lang} | " + " | ".join(cells) + " |")
     return "\n".join(out)
 
 
 def summary_line(name: str, m: dict[str, Any]) -> str:
-    return (f"| {name} | {m['n']} | {pc(m.get('first_pass_number_acc'))} | {pc(m.get('after_readback_number_acc'))} | "
-            f"{pc(m.get('completion'))} | **{m.get('false_commits')}** | {pc(m.get('clarification_rate'))} | "
+    return (f"| {name} | {m['n']} | {pci(m, 'first_pass_number_acc')} | {pci(m, 'after_readback_number_acc')} | "
+            f"{pci(m, 'completion')} | **{m.get('false_commits')}** | {pc(m.get('clarification_rate'))} | "
             f"{ms(m.get('latency_p50'))} / {ms(m.get('latency_p95'))} |")
 
 
@@ -158,11 +195,15 @@ def write_report(runs: list[Path], rows: list[dict[str, Any]]) -> None:
         "",
         "## Headline",
         "",
-        f"- **Numbers correct after the read-back loop at realistic site noise (5–10 dB SNR): {pc(mn.get('after_readback_number_acc'))}** "
-        f"(n={mn['n']} entries, target >95%).",
+        f"- **Qty/challan correct after read-back at realistic site noise (5–10 dB SNR): "
+        f"{pci(mn, 'after_readback_number_acc')}** (point estimate, Wilson 95% CI; n={mn['n']} entries). "
+        f"Target >95%: {verdict(mn, 'after_readback_number_acc', 0.95)}.",
         f"- **False commits: {m['false_commits']}** across {m['n']} runs (target 0). Nothing is posted unless the read-back "
         "matches and the user's own words are a clear yes.",
-        f"- First-pass number accuracy (before any read-back) over all runs: {pc(m.get('first_pass_number_acc'))}.",
+        f"- First-pass number accuracy (before any read-back) over all runs: {pci(m, 'first_pass_number_acc')}.",
+        "- Split: " + ", ".join(sorted({json.loads((r / 'config.json').read_text()).get('split', 'all (pre-split)')
+                                        for r in runs if (r / 'config.json').exists()})) + " (frozen in "
+        "`eval/testset/split.json`; reported numbers come from `test`, tuning uses `dev`).",
         f"- Latency, end of user speech → first agent audio: p50 {ms(m.get('latency_p50'))}, p95 {ms(m.get('latency_p95'))} "
         "(includes the deliberate 1 s end-of-sentence pause).",
         "",

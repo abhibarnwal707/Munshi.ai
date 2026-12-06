@@ -1,0 +1,9 @@
+{
+ "subset": "quick",
+ "split": "dev",
+ "snrs": [
+  5.0
+ ],
+ "cases": 20,
+ "workers": 5
+}

@@ -63,7 +63,7 @@ def start_servers(n: int, base_port: int) -> list[subprocess.Popen[bytes]]:
 
 def login(port: int, email: str) -> str:
     req = urllib.request.Request(f"http://127.0.0.1:{port}/api/auth/login",
-                                 data=json.dumps({"email": email, "password": os.environ.get("DEMO_PASSWORD", "")}).encode(),
+                                 data=json.dumps({"email": email, "password": os.environ.get("DEMO_PASSWORD") or _env_file("DEMO_PASSWORD")}).encode(),
                                  headers={"Content-Type": "application/json"})
     return str(json.loads(urllib.request.urlopen(req, timeout=30).read())["token"])
 
@@ -260,10 +260,17 @@ async def main() -> None:
     ap.add_argument("--pin", default=os.getenv("DEMO_PIN") or _env_file("DEMO_PIN"))
     ap.add_argument("--label", default="")
     ap.add_argument("--cases", default=str(ROOT / "testset" / "cases.jsonl"), help="cases file (e.g. cases_real.jsonl)")
+    ap.add_argument("--split", choices=["dev", "test", "all"], default=None,
+                    help="frozen split (eval/testset/split.json). Default: dev for quick/smoke, test for full")
     a = ap.parse_args()
 
     cases = [json.loads(line) for line in Path(a.cases).read_text().splitlines() if line]
     _CASES.update({c["id"]: c for c in cases})
+    split_name = a.split or ("test" if a.subset == "full" else "dev")
+    split_file = ROOT / "testset" / "split.json"
+    if split_name != "all" and Path(a.cases).name == "cases.jsonl" and split_file.exists():
+        keep = set(json.loads(split_file.read_text())[split_name])
+        cases = [c for c in cases if c["id"] in keep]
     if a.subset in ("quick", "smoke"):
         per = 4 if a.subset == "quick" else 1
         picked: list[dict[str, Any]] = []
@@ -313,7 +320,7 @@ async def main() -> None:
         out.close()
         for p in procs:
             p.terminate()
-    (run_dir / "config.json").write_text(json.dumps({"subset": a.subset, "snrs": [s if s is not None else "clean" for s in snrs],
+    (run_dir / "config.json").write_text(json.dumps({"subset": a.subset, "split": split_name, "snrs": [s if s is not None else "clean" for s in snrs],
                                                      "cases": len(cases), "workers": a.workers}, indent=1))
     print(f"done -> {run_dir}")
 
