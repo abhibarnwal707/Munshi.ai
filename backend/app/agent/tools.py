@@ -307,6 +307,19 @@ def build_tools(st: SessionState) -> list[FunctionTool]:
         return r
 
     @logged(st)
+    async def issue_material(item: str, qty: float, to: str, uom: str = "", note: str = "") -> dict[str, Any]:
+        """Material handed out from the site store to a contractor, mistri or gang ("Ramesh mistri ko 30 bag cement
+        diya", "Murugan gang-ku 2 ton kambi kuduthom"). Creates a draft that lowers stock; read it back and get a
+        yes before commit_entry. Not for deliveries coming IN (use match_delivery)."""
+        async with sf() as db:
+            r = await ledger.prepare_issue(db, site_id=st.site_id, session_id=st.session_id, created_by=st.created_by,
+                                           item=item, qty=qty, uom=uom or None, to=to, note=note)
+        if r.get("draft_id"):
+            st.outbox.put_nowait({"type": "draft", "draft_id": r["draft_id"], "readback": r["readback"],
+                                  "next_action": r["next_action"], "kind": "issue"})
+        return r
+
+    @logged(st)
     async def today_summary() -> dict[str, Any]:
         """Today's deliveries, pending PM approvals, attendance and petty cash for this site ('aaj kya kya aaya?')."""
         async with sf() as db:
@@ -338,5 +351,5 @@ def build_tools(st: SessionState) -> list[FunctionTool]:
         return {"ok": True, "status": "checking",
                 "say": "Tell the user in one short sentence that you are checking and will answer in a moment."}
 
-    return [read_challan, read_truck_plate, match_delivery, commit_entry, cancel_entry, undo_last, check_approval,
+    return [read_challan, read_truck_plate, match_delivery, issue_material, commit_entry, cancel_entry, undo_last, check_approval,
             mark_attendance, log_expense, today_summary, ask_analyst]

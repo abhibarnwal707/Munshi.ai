@@ -128,7 +128,7 @@ export default function Site() {
       case 'posted':
         setAwaitIds([])
         setBasket([])
-        setCard((c) => ({ ...(c ?? { kind: 'delivery', readback: {} }), kind: c?.kind === 'attendance' || c?.kind === 'expense' ? c.kind : 'posted', posted: m, postedAt: Date.now() }))
+        setCard((c) => ({ ...(c ?? { kind: 'delivery', readback: {} }), kind: c?.kind === 'attendance' || c?.kind === 'expense' || c?.kind === 'issue' ? c.kind : 'posted', posted: m, postedAt: Date.now() }))
         prevDraft.current = null
         feedback(m.pending_exceptions?.length ? 'pending' : 'posted')
         break
@@ -330,7 +330,7 @@ export default function Site() {
       </footer>
       {live && awaitIds.length > 0 && !camera && (
         <ConfirmOverlay lang={siteInfo?.language ?? (site === 'MAA-C' ? 'ta' : 'hi')} count={awaitIds.length}
-          summary={card?.readback?.vendor ? `${card.readback.vendor} · ${(card.readback.lines ?? [card.readback]).map((l: any) => `${l.qty} ${l.uom}`).join(' + ')} · challan ${card.readback.challan_no ?? ''}` : card?.readback?.total != null ? `${card.readback.total} present` : card?.readback?.amount != null ? `₹${card.readback.amount}` : ''}
+          summary={card?.readback?.vendor ? `${card.readback.vendor} · ${(card.readback.lines ?? [card.readback]).map((l: any) => `${l.qty} ${l.uom}`).join(' + ')} · challan ${card.readback.challan_no ?? ''}` : card?.readback?.total != null ? `${card.readback.total} present` : card?.readback?.amount != null ? `₹${card.readback.amount}` : card?.readback?.to ? `${card.readback.qty} ${card.readback.uom} ${card.readback.item} → ${card.readback.to}` : ''}
           onYes={() => { client.current?.json({ type: 'confirm_tap', draft_ids: awaitIds }); setAwaitIds([]) }}
           onNo={() => { client.current?.json({ type: 'reject_tap' }); setAwaitIds([]) }} />
       )}

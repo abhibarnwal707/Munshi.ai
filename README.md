@@ -79,6 +79,7 @@ flowchart LR
 - **Confirmation mode for noise:** after a read-back the phone shows two huge HAAN / NAHI buttons (haptic + earcon, mic gain boost); if no answer is heard in 4 s, Munshi asks only "Haan ya nahi?", at most twice.
 - **Offline capture:** with no network, `/site` still opens (service worker) and records each entry (voice + challan photo + GPS) on the phone. On reconnect it uploads, Gemini Flash extracts it, the same rules make **drafts**, and Munshi reads them back in the next live session. Nothing recorded offline is posted without a yes.
 - **PM alerts with the app closed:** Web Push to the PM on every approval, deep-linked to the card; unanswered approvals are re-notified after 15 min and escalated to a backup approver after 45 min (Cloud Scheduler sweep).
+- **Material issue by voice:** "Ramesh mistri ko 30 bag cement diya" → read-back → yes → stock goes down (refused if more than in stock; undo writes a compensating row), so days-of-stock reflects real use.
 - **Daily bilingual site report** (English + Hindi/Tamil): numbers from the ledger, prose from Gemini Flash, and every number in the prose checked against the ledger before it is shown.
 - **Site isolation and hardening:** every endpoint and the live event stream are scoped to the caller's site; single-use socket tickets; invite-only supervisor signup; Alembic migrations; CI with tests, type checks, dependency audits and a secret scan.
 - Ops Console: live action log (every tool call, rule, refused commit, human decision), per-turn latency chart with p50/p95, GRNs, stock, a demo noise generator with a mic dB meter, and a demo checklist.
@@ -106,7 +107,7 @@ From [`docs/eval-report.md`](docs/eval-report.md) and `docs/progress.md`. Number
 | False commits (wrong entry posted) | **0 of 520** |
 | Voice latency, end of speech → first audio | p50 2.12 s, p95 2.56 s (includes the deliberate 1 s pause) |
 | Challan vision (12 photos incl. blurred/rotated) | **12/12** challan no., qty, rate, truck (`eval/vision_eval.py`) |
-| Backend tests | **512 passing** (domain, ledger, site isolation, auth and quotas, confirmation guard (192 cases), offline queue, escalation, reconnect, analyst SQL guardrails); frontend resampler tests run in Node |
+| Backend tests | **515 passing** (domain, ledger, site isolation, auth and quotas, confirmation guard (192 cases), offline queue, escalation, reconnect, analyst SQL guardrails); frontend resampler tests run in Node |
 
 ## Run it
 

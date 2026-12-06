@@ -558,7 +558,7 @@ async def commit_entry(db: AsyncSession, *, draft_id: str, session_id: str, conf
                 if g is None or g.session_id != session_id:
                     raise _bad_draft()
                 grns.append(g)
-            elif kind not in ("A", "E"):
+            elif kind not in ("A", "E", "I"):
                 raise _bad_draft()
         _check_confirmation(confirmation_text, user_transcript, tapped, policy, agent_last)
         _check_no_conflicting_numbers(user_transcript, grns, tapped)
@@ -689,8 +689,13 @@ async def _commit_simple(db: AsyncSession, did: int, session_id: str,
     if dr is None or dr.session_id != session_id or dr.status != "draft":
         raise _bad_draft()
     p = dr.payload
-    if dr.kind == "attendance":
-        row: Attendance | CashLedger = Attendance(site_id=dr.site_id, day=date.fromisoformat(p["day"]),
+    if dr.kind == "issue":  # material handed to a contractor/gang: stock goes down
+        row: Attendance | CashLedger | InventoryLedger = InventoryLedger(
+            site_id=dr.site_id, item_id=p["item_id"], delta=-Decimal(str(p["qty"])), ref_type="issue", ref_id=dr.id,
+            note=f"issued to {p['to']}" + (f" · {p['note']}" if p.get("note") else ""))
+        summary = f"Issued {p['qty']} {p['uom']} {p['item']} to {p['to']}"
+    elif dr.kind == "attendance":
+        row = Attendance(site_id=dr.site_id, day=date.fromisoformat(p["day"]),
                                                   total=p["total"], role_counts=p["role_counts"], absent=p["absent"],
                                                   session_id=session_id, created_by=dr.created_by,
                                                   created_by_id=created_by_id)
@@ -711,7 +716,7 @@ async def open_simple_drafts(db: AsyncSession, session_id: str) -> list[str]:
     """Attendance / petty-cash drafts in this session that are waiting for a yes."""
     rows = (await db.execute(select(Draft).where(Draft.session_id == session_id, Draft.status == "draft")
                              .order_by(Draft.id))).scalars()
-    return [f"{'A' if d.kind == 'attendance' else 'E'}-{d.id}" for d in rows]
+    return [f"{ {'attendance': 'A', 'issue': 'I'}.get(d.kind, 'E') }-{d.id}" for d in rows]
 
 
 async def discard_draft(db: AsyncSession, *, session_id: str) -> int:
@@ -738,7 +743,14 @@ async def _undo_simple(db: AsyncSession, dr: Draft, actor: str, policy: Policy, 
                               f"Ye entry {mins} minute se purani hai, P.M. se boliye.",
                               f"Indha entry {mins} nimisham munnaadi, P.M.-kitta sollunga.").as_dict()
     out: dict[str, Any] = {"ok": True, "status": "reversed", "kind": dr.kind, "age_seconds": round(age, 1)}
-    if dr.kind == "attendance":
+    if dr.kind == "issue":
+        orig = await db.get(InventoryLedger, dr.ref_id)
+        if orig is None:
+            raise _bad_draft()
+        db.add(InventoryLedger(site_id=orig.site_id, item_id=orig.item_id, delta=-Decimal(orig.delta),
+                               ref_type="issue_reversal", ref_id=dr.id, note=f"reversal of issue #{orig.id}"))
+        summary = f"Material issue #{orig.id} reversed within {round(age)} s ({reason}); compensating stock entry"
+    elif dr.kind == "attendance":
         att = await db.get(Attendance, dr.ref_id)
         if att is not None:
             att.status, att.reversed_at = "reversed", _now()
@@ -767,8 +779,8 @@ async def undo_last(db: AsyncSession, *, site_id: int, created_by: str, created_
     Matched by user id, never by display name (two supervisors can both be "Ramesh"). Callers without an id
     (old scripts) fall back to the name."""
     gq = select(GRN).where(GRN.site_id == site_id, GRN.status == "posted")
-    dq = select(Draft).where(Draft.site_id == site_id, Draft.status == "posted", Draft.kind.in_(["attendance",
-                                                                                                "expense"]))
+    dq = select(Draft).where(Draft.site_id == site_id, Draft.status == "posted",
+                             Draft.kind.in_(["attendance", "expense", "issue"]))
     if created_by_id is not None:
         gq, dq = gq.where(GRN.created_by_id == created_by_id), dq.where(Draft.created_by_id == created_by_id)
     else:
@@ -898,6 +910,41 @@ async def prepare_expense(db: AsyncSession, *, site_id: int, session_id: str, cr
     db.add(dr)
     await db.commit()
     return {"ok": True, "next_action": "PROCEED", "draft_id": f"E-{dr.id}", "readback": payload}
+
+
+async def prepare_issue(db: AsyncSession, *, site_id: int, session_id: str, created_by: str, item: str,
+                        qty: float, uom: str | None, to: str, note: str = "") -> dict[str, Any]:
+    """Material ISSUE to a contractor / gang ("Ramesh mistri ko 30 bag cement diya"): a draft that, once confirmed,
+    takes stock down, so days-of-stock reflects real use. Refuses to issue more than the ledger says is in stock."""
+    items = list((await db.execute(select(Item))).scalars())
+    m = matching.match(item, _ents(items))
+    if not m.matched or m.best is None:
+        return {"ok": True, "next_action": "CLARIFY", "clarify_fields": ["item"],
+                "candidates": [c.__dict__ for c in m.candidates[:2]]}
+    it = next(i for i in items if i.id == m.best.id)
+    if qty is None or qty <= 0:
+        return {"ok": True, "next_action": "CLARIFY", "clarify_fields": ["qty"]}
+    try:
+        q = to_base(Decimal(str(qty)), uom, it.uom, category=it.category)
+    except UnitError as e:
+        return {"ok": True, "next_action": "CLARIFY", "clarify_fields": ["uom"], "message_en": str(e)}
+    if not (to or "").strip():
+        return {"ok": True, "next_action": "CLARIFY", "clarify_fields": ["to"]}
+    st = await stock_status(db, site_id, it.id)
+    if st is not None and Decimal(str(st["stock"])) < q:
+        return {"ok": True, "next_action": "CLARIFY", "clarify_fields": ["qty"], "code": "insufficient_stock",
+                "stock": st["stock"], "uom": it.uom,
+                "message_en": f"Only {st['stock']} {it.uom} of {it.name} in stock.",
+                "message_hi": f"Stock mein sirf {st['stock']} {it.uom} {it.name} hai."}
+    workers = list((await db.execute(select(Worker).where(Worker.site_id == site_id))).scalars())
+    wm = matching.match(to, _ents(workers))
+    who = wm.best.name if wm.matched and wm.best else " ".join(to.split())[:64]
+    payload = {"item": it.name, "item_id": it.id, "qty": _n(q), "uom": it.uom, "to": who, "note": note,
+               "stock_after": _n(Decimal(str(st["stock"])) - q) if st else None}
+    dr = Draft(kind="issue", site_id=site_id, session_id=session_id, created_by=created_by, payload=payload)
+    db.add(dr)
+    await db.commit()
+    return {"ok": True, "next_action": "PROCEED", "draft_id": f"I-{dr.id}", "readback": payload}
 
 
 # --------------------------------------------------------------------------- context + summaries

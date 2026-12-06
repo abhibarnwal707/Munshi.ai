@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
 export type Card = {
-  kind: 'delivery' | 'attendance' | 'expense' | 'posted' | 'reversed' | 'blocked'
+  kind: 'delivery' | 'attendance' | 'expense' | 'issue' | 'posted' | 'reversed' | 'blocked'
   draft_id?: string
   readback: Record<string, any>
   previous?: Record<string, any>
@@ -50,6 +50,7 @@ export function ReadbackCard({ card, onConfirm, onUndo, onClose }: {
   if (card.kind === 'delivery') { title = `Read-back · ${card.draft_id}`; tone = card.next_action === 'POST_WITH_APPROVAL' ? 'border-warn' : 'border-ink' }
   if (card.kind === 'attendance') title = 'Attendance · ' + (card.posted ? 'saved ✓' : card.draft_id)
   if (card.kind === 'expense') title = 'Petty cash · ' + (card.posted ? 'saved ✓' : card.draft_id)
+  if (card.kind === 'issue') title = 'Material issued · ' + (card.posted ? 'saved ✓' : card.draft_id)
   if (card.kind === 'posted') {
     const nos = card.posted?.grn_nos ?? [card.posted?.grn_no]
     title = nos.length > 1 ? `GRN ${nos.map((n: number) => '#' + n).join(', ')} posted` : `GRN #${nos[0]} posted`
@@ -93,6 +94,7 @@ export function ReadbackCard({ card, onConfirm, onUndo, onClose }: {
         </>
       )}
       {card.kind === 'expense' && (<><Row k="Amount" v={`₹${rb.amount}`} /><Row k="For" v={rb.category} /></>)}
+      {card.kind === 'issue' && (<><Row k="Item" v={rb.item} /><Row k="Qty" v={`${rb.qty} ${rb.uom}`} /><Row k="Given to" v={rb.to} />{rb.stock_after != null && <Row k="Stock after" v={`${rb.stock_after} ${rb.uom}`} />}</>)}
 
       {(card.exceptions?.length ?? 0) > 0 && (
         <div className="mt-2 space-y-1">
