@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Button, Icon, Pill } from './ui'
 
 export type Card = {
   kind: 'delivery' | 'attendance' | 'expense' | 'issue' | 'posted' | 'reversed' | 'blocked'
@@ -22,18 +23,19 @@ const EXC_LABEL: Record<string, string> = {
 /** Improvement G: show what changed after a correction, e.g. ~~4471~~ 4417. */
 function Diff({ now, before }: { now: any; before?: any }) {
   if (before == null || before === now) return <>{now}</>
-  return (<><s className="mr-1.5 text-bad/70">{before}</s><span>{now}</span></>)
+  return (<><s className="mr-2 font-normal text-negative/70 decoration-2">{before}</s><span>{now}</span></>)
 }
 
 function Row({ k, v }: { k: string; v: React.ReactNode }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 py-1">
-      <span className="text-sm text-muted">{k}</span>
+    <div className="flex items-baseline justify-between gap-4 border-b border-dashed border-control py-2 last:border-0">
+      <span className="text-[13px] text-muted">{k}</span>
       <span className="text-right text-[17px] font-semibold">{v}</span>
     </div>
   )
 }
 
+/** The read-back as a printed goods-receipt slip: status band, the fields, the challan digits large. */
 export function ReadbackCard({ card, onConfirm, onUndo, onClose }: {
   card: Card; onConfirm: (draftId: string) => void; onUndo: () => void; onClose: () => void
 }) {
@@ -46,95 +48,115 @@ export function ReadbackCard({ card, onConfirm, onUndo, onClose }: {
   const isDelivery = !!rb.vendor
 
   let title = 'Entry'
-  let tone = 'border-ink'
-  if (card.kind === 'delivery') { title = `Read-back · ${card.draft_id}`; tone = card.next_action === 'POST_WITH_APPROVAL' ? 'border-warn' : 'border-ink' }
-  if (card.kind === 'attendance') title = 'Attendance · ' + (card.posted ? 'saved ✓' : card.draft_id)
-  if (card.kind === 'expense') title = 'Petty cash · ' + (card.posted ? 'saved ✓' : card.draft_id)
-  if (card.kind === 'issue') title = 'Material issued · ' + (card.posted ? 'saved ✓' : card.draft_id)
+  let state: { label: string; tone: 'neutral' | 'warning' | 'positive' | 'negative' } = { label: 'Check and confirm', tone: 'neutral' }
+  if (card.kind === 'delivery') { title = 'Goods receipt'; state = card.next_action === 'POST_WITH_APPROVAL' ? { label: 'Needs PM approval', tone: 'warning' } : { label: 'Check and confirm', tone: 'neutral' } }
+  if (card.kind === 'attendance') { title = 'Attendance'; state = card.posted ? { label: 'Saved', tone: 'positive' } : state }
+  if (card.kind === 'expense') { title = 'Petty cash'; state = card.posted ? { label: 'Saved', tone: 'positive' } : state }
+  if (card.kind === 'issue') { title = 'Material issued'; state = card.posted ? { label: 'Saved', tone: 'positive' } : state }
   if (card.kind === 'posted') {
     const nos = card.posted?.grn_nos ?? [card.posted?.grn_no]
-    title = nos.length > 1 ? `GRN ${nos.map((n: number) => '#' + n).join(', ')} posted` : `GRN #${nos[0]} posted`
-    tone = pendingPM ? 'border-warn' : 'border-ok'
+    title = nos.length > 1 ? `GRN ${nos.map((n: number) => '#' + n).join(', ')}` : `GRN #${nos[0]}`
+    state = pendingPM ? { label: 'Posted · PM approval pending', tone: 'warning' } : { label: 'Posted', tone: 'positive' }
   }
-  if (card.kind === 'reversed') { title = `GRN #${card.reversed?.grn_no} reversed`; tone = 'border-muted' }
-  if (card.kind === 'blocked') { title = 'Blocked'; tone = 'border-bad' }
+  if (card.kind === 'reversed') { title = `GRN #${card.reversed?.grn_no}`; state = { label: 'Reversed', tone: 'neutral' } }
+  if (card.kind === 'blocked') { title = 'Not saved'; state = { label: 'Blocked', tone: 'negative' } }
+  const band = state.tone === 'positive' ? 'bg-positive' : state.tone === 'warning' ? 'bg-warning' : state.tone === 'negative' ? 'bg-negative' : 'hazard'
 
   return (
-    <div className={`slide-in rounded-2xl border-l-8 ${tone} bg-card p-4 shadow-md`}>
-      <div className="mb-2 flex items-center justify-between">
-        <div className="text-sm font-bold uppercase tracking-wide text-ink-2">{title}</div>
-        <button className="text-muted" onClick={onClose} aria-label="close">✕</button>
-      </div>
-
-      {isDelivery && (rb.lines?.length ?? 0) > 1 && (
-        <>
-          <Row k="Vendor" v={rb.vendor} />
-          {rb.lines.map((l: any) => (
-            <Row key={l.line_no} k={`Item ${l.line_no}`} v={<>{l.item} · {l.qty} {l.uom}{l.qty_as_spoken && <span className="ml-1 text-sm font-normal text-muted">({l.qty_as_spoken})</span>}</>} />
-          ))}
-          <Row k="Challan" v={<span className="tabular tracking-[0.2em]">{rb.challan_digits}</span>} />
-        </>
-      )}
-      {isDelivery && (rb.lines?.length ?? 1) <= 1 && (
-        <>
-          <Row k="Vendor" v={rb.vendor} />
-          <Row k="Item" v={<>{rb.item}{rb.item_inferred_from_po && <span className="ml-1 text-xs font-normal text-muted">(from PO)</span>}</>} />
-          <Row k="Qty" v={<><Diff now={`${rb.qty} ${rb.uom}`} before={prev ? `${prev.qty} ${prev.uom}` : undefined} />
-            {rb.po_expected_today != null && <span className={`ml-2 text-sm ${rb.po_expected_today !== rb.qty ? 'text-bad' : 'text-muted'}`}>(PO {rb.po_expected_today})</span>}</>} />
-          {rb.qty_as_spoken && <Row k="Spoken" v={<span className="text-base font-normal">{rb.qty_as_spoken}</span>} />}
-          <Row k="Challan" v={<span className="tabular tracking-[0.2em]"><Diff now={rb.challan_digits} before={prev?.challan_digits} /></span>} />
-          {rb.challan_qty != null && <Row k="On challan" v={`${rb.challan_qty} ${rb.uom}`} />}
-        </>
-      )}
-      {card.kind === 'attendance' && (
-        <>
-          <Row k="Present" v={rb.total} />
-          {Object.entries(rb.role_counts ?? {}).map(([r, n]) => <Row key={r} k={r} v={String(n)} />)}
-          <Row k="Absent" v={(rb.absent ?? []).join(', ') || '—'} />
-        </>
-      )}
-      {card.kind === 'expense' && (<><Row k="Amount" v={`₹${rb.amount}`} /><Row k="For" v={rb.category} /></>)}
-      {card.kind === 'issue' && (<><Row k="Item" v={rb.item} /><Row k="Qty" v={`${rb.qty} ${rb.uom}`} /><Row k="Given to" v={rb.to} />{rb.stock_after != null && <Row k="Stock after" v={`${rb.stock_after} ${rb.uom}`} />}</>)}
-
-      {(card.exceptions?.length ?? 0) > 0 && (
-        <div className="mt-2 space-y-1">
-          {card.exceptions!.map((e, i) => (
-            <div key={i} className={`rounded-lg px-3 py-1.5 text-sm ${e.next_action === 'BLOCK' ? 'bg-bad/10 text-bad' : e.next_action === 'PROCEED' ? 'bg-ok/10 text-ok' : 'bg-warn/15 text-warn'}`}>
-              <b>{EXC_LABEL[e.type] ?? e.type}</b> · {e.message_hi}
-            </div>
-          ))}
+    <div className="slide-in cut-br overflow-hidden bg-surface" role="region" aria-label={title}>
+      <div className={`h-1.5 ${band}`} aria-hidden="true" />
+      <div className="p-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="spec">{title}{card.draft_id && !card.posted ? ` · ${card.draft_id}` : ''}</div>
+            <div className="mt-1"><Pill tone={state.tone}>{state.label}</Pill></div>
+          </div>
+          <button className="press grid h-9 w-9 place-items-center rounded-[3px] text-muted hover:bg-raised" onClick={onClose} aria-label="Close"><Icon name="x" size={18} /></button>
         </div>
-      )}
-      {card.kind === 'blocked' && card.original_grn && <div className="mt-2 text-sm">Original entry: <b>GRN #{card.original_grn}</b></div>}
 
-      {card.kind === 'posted' && (
-        <div className="mt-2 space-y-1 text-[15px]">
-          {pendingPM ? (
-            <div className="rounded-lg bg-warn/15 px-3 py-2 text-warn">⏳ PM approval: {card.posted!.pending_exceptions.join(', ')}
-              {(card.posted!.whatsapp_url ?? card.posted!.results?.find((x: any) => x.whatsapp_url)?.whatsapp_url) && (
-                <a className="mt-2 flex h-11 items-center justify-center rounded-lg bg-[#25D366] font-bold text-white" target="_blank" rel="noreferrer"
-                  href={card.posted!.whatsapp_url ?? card.posted!.results.find((x: any) => x.whatsapp_url).whatsapp_url}>📲 Send to PM on WhatsApp</a>
-              )}
-            </div>
-          ) : <div className="rounded-lg bg-ok/10 px-3 py-2 text-ok">✓ Posted to GRN, inventory & ledger</div>}
-          {card.approval && (
-            <div className={`rounded-lg px-3 py-2 font-semibold ${card.approval.decision === 'approved' ? 'bg-ok text-white' : 'bg-bad text-white'}`}>
-              PM {card.approval.decision} {card.approval.note ? `· ${card.approval.note}` : ''}
-            </div>
+        {isDelivery && (
+          <div className="mt-3 bg-ground px-3 py-2.5">
+            <div className="spec">Challan no.</div>
+            <div className="tabular mt-0.5 text-[30px] font-semibold leading-none tracking-[0.18em]"><Diff now={rb.challan_digits} before={(rb.lines?.length ?? 1) <= 1 ? prev?.challan_digits : undefined} /></div>
+          </div>
+        )}
+
+        <div className="mt-2">
+          {isDelivery && (rb.lines?.length ?? 0) > 1 && (
+            <>
+              <Row k="Vendor" v={rb.vendor} />
+              {rb.lines.map((l: any) => (
+                <Row key={l.line_no} k={`Item ${l.line_no}`} v={<>{l.item} · {l.qty} {l.uom}{l.qty_as_spoken && <span className="ml-1 text-sm font-normal text-muted">({l.qty_as_spoken})</span>}</>} />
+              ))}
+            </>
           )}
-          {card.posted?.stock?.low && <div className="rounded-lg bg-ink/5 px-3 py-2">📦 Stock: {card.posted.stock.stock} ({card.posted.stock.days_left} days left)</div>}
+          {isDelivery && (rb.lines?.length ?? 1) <= 1 && (
+            <>
+              <Row k="Vendor" v={rb.vendor} />
+              <Row k="Item" v={<>{rb.item}{rb.item_inferred_from_po && <span className="ml-1 text-xs font-normal text-muted">(from PO)</span>}</>} />
+              <Row k="Quantity" v={<span className="tabular"><Diff now={`${rb.qty} ${rb.uom}`} before={prev ? `${prev.qty} ${prev.uom}` : undefined} />
+                {rb.po_expected_today != null && <span className={`ml-2 text-sm font-medium ${rb.po_expected_today !== rb.qty ? 'text-negative' : 'text-muted'}`}>PO {rb.po_expected_today}</span>}</span>} />
+              {rb.qty_as_spoken && <Row k="You said" v={<span className="text-[15px] font-normal">{rb.qty_as_spoken}</span>} />}
+              {rb.challan_qty != null && <Row k="On the challan" v={<span className="tabular">{rb.challan_qty} {rb.uom}</span>} />}
+            </>
+          )}
+          {card.kind === 'attendance' && (
+            <>
+              <Row k="Present" v={<span className="tabular">{rb.total}</span>} />
+              {Object.entries(rb.role_counts ?? {}).map(([r, n]) => <Row key={r} k={r} v={<span className="tabular">{String(n)}</span>} />)}
+              <Row k="Absent" v={(rb.absent ?? []).join(', ') || '—'} />
+            </>
+          )}
+          {card.kind === 'expense' && (<><Row k="Amount" v={<span className="tabular">₹{rb.amount}</span>} /><Row k="For" v={rb.category} /></>)}
+          {card.kind === 'issue' && (<><Row k="Item" v={rb.item} /><Row k="Quantity" v={<span className="tabular">{rb.qty} {rb.uom}</span>} /><Row k="Given to" v={rb.to} />{rb.stock_after != null && <Row k="Stock after" v={<span className="tabular">{rb.stock_after} {rb.uom}</span>} />}</>)}
         </div>
-      )}
 
-      <div className="mt-3 flex gap-3">
-        {card.draft_id && !card.posted && (
-          <button className="h-14 flex-1 rounded-xl bg-ink text-lg font-bold text-white active:scale-[.98]" onClick={() => onConfirm(card.draft_id!)}>Confirm ✓</button>
+        {(card.exceptions?.length ?? 0) > 0 && (
+          <div className="mt-3 space-y-1.5">
+            {card.exceptions!.map((e, i) => (
+              <div key={i} className={`flex gap-2 rounded-[3px] px-3 py-2 text-sm ${e.next_action === 'BLOCK' ? 'bg-neg-bg text-neg-ink' : e.next_action === 'PROCEED' ? 'bg-pos-bg text-pos-ink' : 'bg-warn-bg text-warn-ink'}`}>
+                <Icon name={e.next_action === 'PROCEED' ? 'check' : 'alert'} size={16} className="mt-0.5" />
+                <span><b className="font-semibold">{EXC_LABEL[e.type] ?? e.type}</b> · {e.message_hi}</span>
+              </div>
+            ))}
+          </div>
         )}
-        {card.kind === 'posted' && undoLeft > 0 && (
-          <button className="h-14 flex-1 rounded-xl border-2 border-ink text-lg font-bold text-ink active:scale-[.98]" onClick={onUndo}>
-            Undo <span className="tabular text-sm font-normal">({Math.floor(undoLeft / 60)}:{String(undoLeft % 60).padStart(2, '0')})</span>
-          </button>
+        {card.kind === 'blocked' && card.original_grn && <div className="mt-2 text-sm">Already recorded as <b>GRN #{card.original_grn}</b>.</div>}
+
+        {card.kind === 'posted' && (
+          <div className="mt-3 space-y-2 text-[15px]">
+            {pendingPM ? (
+              <div className="rounded-[3px] bg-warn-bg px-3 py-2.5 text-warn-ink">
+                <div className="flex gap-2"><Icon name="clock" size={18} className="mt-0.5" /><span>Sent to the PM: {card.posted!.pending_exceptions.join(', ')}. Munshi will tell you the decision.</span></div>
+                {(card.posted!.whatsapp_url ?? card.posted!.results?.find((x: any) => x.whatsapp_url)?.whatsapp_url) && (
+                  <a className="press mt-2 flex h-11 items-center justify-center gap-2 rounded-[3px] bg-ink font-semibold text-white" target="_blank" rel="noreferrer"
+                    href={card.posted!.whatsapp_url ?? card.posted!.results.find((x: any) => x.whatsapp_url).whatsapp_url}><Icon name="share" size={18} />Also send to the PM on WhatsApp</a>
+                )}
+              </div>
+            ) : <div className="flex gap-2 rounded-[3px] bg-pos-bg px-3 py-2.5 text-pos-ink"><Icon name="check" size={18} className="mt-0.5" />Posted to goods receipt, stock and ledger.</div>}
+            {card.approval && (
+              <div className={`flex gap-2 rounded-[3px] px-3 py-2.5 font-semibold ${card.approval.decision === 'approved' ? 'bg-positive text-white' : 'bg-negative text-white'}`}>
+                <Icon name={card.approval.decision === 'approved' ? 'check' : 'x'} size={18} className="mt-0.5" />
+                PM {card.approval.decision}{card.approval.note ? ` · ${card.approval.note}` : ''}
+              </div>
+            )}
+            {card.posted?.stock?.low && <div className="flex gap-2 rounded-[3px] bg-ground px-3 py-2.5"><Icon name="box" size={18} className="mt-0.5" />Stock low: {card.posted.stock.stock} left, about {card.posted.stock.days_left} days.</div>}
+          </div>
         )}
+
+        {((card.draft_id && !card.posted) || (card.kind === 'posted' && undoLeft > 0)) && (
+          <div className="mt-4 flex gap-2">
+            {card.draft_id && !card.posted && (
+              <Button variant="primary" size="xl" icon="check" className="flex-1" onClick={() => onConfirm(card.draft_id!)}>Yes, save it</Button>
+            )}
+            {card.kind === 'posted' && undoLeft > 0 && (
+              <Button variant="secondary" size="xl" icon="undo" className="flex-1" onClick={onUndo}>
+                Undo <span className="tabular font-normal text-muted">{Math.floor(undoLeft / 60)}:{String(undoLeft % 60).padStart(2, '0')}</span>
+              </Button>
+            )}
+          </div>
+        )}
+        {card.draft_id && !card.posted && <p className="mt-2 text-center text-[13px] text-muted">Or just say “haan”. To change something, say it.</p>}
       </div>
     </div>
   )

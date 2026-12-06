@@ -5,7 +5,8 @@ import ConfirmOverlay from '../components/ConfirmOverlay'
 import { OfflinePanel } from '../components/OfflinePanel'
 import { listEntries, syncAll } from '../lib/offline'
 import { ReadbackCard, type Card } from '../components/ReadbackCard'
-import { api, uploadPhoto, fmtMs, latencyTone } from '../lib/api'
+import { api, uploadPhoto, fmtMs } from '../lib/api'
+import { Button, Icon, Notice, Pill, Wordmark, type IconName } from '../components/ui'
 import { getSession, logout } from '../lib/auth'
 import { feedback } from '../lib/feedback'
 import { LiveClient, type LiveMsg, type Status } from '../lib/live'
@@ -14,6 +15,14 @@ type Bubble = { id: number; role: 'user' | 'agent' | 'system'; text: string; liv
 type ToolRow = { id: number; name: string; ms: number; ok: boolean; note?: string }
 
 const LANG_LABEL: Record<string, string> = { hi: 'Hinglish', ta: 'Tanglish', en: 'English' }
+const TOOL_LABEL: Record<string, string> = {
+  read_challan: 'Read the challan photo', read_truck_plate: 'Read the truck plate', match_delivery: 'Checked against the PO',
+  prepare_entry: 'Drafted the entry', commit_entry: 'Saved the entry', mark_attendance: 'Drafted attendance', log_expense: 'Drafted petty cash',
+  undo_last: 'Undid the last entry', check_approval: 'Checked the PM decision', explain_policy: 'Looked up the contract', issue_material: 'Drafted material issue',
+}
+const NEXT_LABEL: Record<string, string> = {
+  PROCEED: 'all checks passed', CLARIFY: 'needs one more detail', BLOCK: 'blocked', POST_WITH_APPROVAL: 'needs PM approval', ESCALATE: 'sent to PM',
+}
 const T = {
   hi: { tap: 'Shuru karne ke liye dabaiye', listening: 'Boliye… sun raha hoon', photo: 'Challan photo', type: 'Likhiye…' },
   ta: { tap: 'Thodanga press pannunga', listening: 'Sollunga… kekkaren', photo: 'Challan photo', type: 'Type pannunga…' },
@@ -154,7 +163,7 @@ export default function Site() {
         feedback(m.decision === 'approved' ? 'posted' : 'blocked')
         break
       case 'error':
-        setBubbles((bs) => [...bs, { id: ids.current++, role: 'system', text: `⚠ ${m.message ?? m.code}`, live: false }])
+        setBubbles((bs) => [...bs, { id: ids.current++, role: 'system', text: `Problem: ${m.message ?? m.code}`, live: false }])
         break
       case 'notice':
         setNotice(m.message)
@@ -163,7 +172,7 @@ export default function Site() {
         setAwaitIds([])
         setNotice(m.message)
         setStatus('idle')
-        setBubbles((bs) => [...bs, { id: ids.current++, role: 'system', text: `⛔ ${m.message}`, live: false }])
+        setBubbles((bs) => [...bs, { id: ids.current++, role: 'system', text: `Session ended: ${m.message}`, live: false }])
         setTimeout(refreshUsage, 1500)
         break
     }
@@ -217,7 +226,7 @@ export default function Site() {
       navigator.geolocation?.getCurrentPosition((p) => c.json({ type: 'geo', lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }), () => {}, { timeout: 8000 })
     } catch (e) {
       setStatus('error')
-      setBubbles((bs) => [...bs, { id: ids.current++, role: 'system', text: `⚠ Mic: ${(e as Error).message}. Type instead ⌨`, live: false }])
+      setBubbles((bs) => [...bs, { id: ids.current++, role: 'system', text: `Microphone not available (${(e as Error).message}). You can type instead.`, live: false }])
       setTyping(true)
     }
   }
@@ -227,7 +236,7 @@ export default function Site() {
   async function onPhoto(blob: Blob, kind: 'challan' | 'truck') {
     setCamera(null)
     const pid = await uploadPhoto(blob, kind)
-    setBubbles((bs) => [...bs, { id: ids.current++, role: 'system', text: `📷 ${kind} photo sent (${pid})`, live: false }])
+    setBubbles((bs) => [...bs, { id: ids.current++, role: 'system', text: `${kind === 'truck' ? 'Truck plate' : 'Challan'} photo sent`, live: false }])
     client.current?.json({ type: 'photo', photo_id: pid, kind })
   }
 
@@ -236,73 +245,104 @@ export default function Site() {
   const sorted = [...lats].sort((a, b) => a - b)
   const p50 = sorted.length ? sorted[Math.floor((sorted.length - 1) / 2)] : null
 
-  return (
-    <div className="mx-auto flex h-full max-w-md flex-col bg-paper">
-      {/* header */}
-      <header className="bg-ink px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] text-white">
-        <div className="flex items-center justify-between">
-          <div className="min-w-0">
-            <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-saffron">AI Munshi</div>
-            <div className="truncate text-lg font-bold">{siteInfo?.name ?? (site === 'MAA-C' ? 'Tower C · Chennai' : 'Tower B · Pune')}</div>
-            <button disabled={live} onClick={logout} className="text-xs text-white/70 underline-offset-2 hover:underline disabled:no-underline">👷 {me.name} · log out</button>
-          </div>
-          <div className={`h-3 w-3 shrink-0 rounded-full ${status === 'ready' ? 'bg-ok' : status === 'reconnecting' || status === 'connecting' ? 'bg-warn animate-pulse' : status === 'error' ? 'bg-bad' : 'bg-white/30'}`} title={status} />
-        </div>
-        <div className="mt-2 flex items-center gap-2 text-sm font-semibold">
-          <span className="rounded-full bg-saffron/20 px-3 py-1 text-saffron">{LANG_LABEL[lang] ?? lang}</span>
-          <span className={`tabular rounded-full px-3 py-1 ${latencyTone(latency)}`}>Response {fmtMs(latency)}</span>
-          {p50 != null && <span className="tabular text-xs text-white/60">p50 {fmtMs(p50)} · n={lats.length}</span>}
-          {usage?.enabled && <span className={`ml-auto rounded-full px-2.5 py-1 text-xs ${usage.minutes_left < 3 ? 'bg-bad' : 'bg-white/10'}`} title="AI voice minutes left today">⏳ {usage.minutes_left}/{usage.limits.minutes_per_day} min</span>}
-          {ptt && <span className="rounded bg-white/10 px-2 py-0.5 text-xs">PTT</span>}
-        </div>
-        {status === 'reconnecting' && <div className="mt-2 rounded bg-warn px-3 py-1 text-sm">Reconnecting… / जुड़ रहा है…</div>}
-        {!online && <div className="mt-2 rounded bg-bad px-3 py-1 text-sm">Offline: no network</div>}
-        {queued > 0 && <div className="mt-2 rounded bg-warn px-3 py-1 text-sm font-semibold text-ink">📥 {queued} entr{queued > 1 ? 'ies' : 'y'} waiting to sync</div>}
-        {online && !forceOffline && status === 'reconnecting' && <button onClick={() => setForceOffline(true)} className="mt-2 rounded bg-white/15 px-3 py-1 text-sm">Network weak? Record offline instead</button>}
-        {notice && <div className="mt-2 rounded bg-warn px-3 py-1.5 text-sm">{notice}</div>}
-        {loud && status === 'ready' && <div className="mt-2 rounded bg-white/15 px-3 py-1.5 text-sm">🔊 Very loud here: earphones help a lot, or turn on hold-to-talk. <button className="ml-1 underline" onClick={() => setLoud(false)}>OK</button></div>}
-      </header>
+  const statusWord = status === 'ready' ? 'Live' : status === 'connecting' ? 'Connecting' : status === 'reconnecting' ? 'Reconnecting' : status === 'error' ? 'Problem' : 'Not started'
+  const statusDot = status === 'ready' ? 'bg-signal blink' : status === 'connecting' || status === 'reconnecting' ? 'bg-warning blink' : status === 'error' ? 'bg-negative' : 'bg-steel'
+  const latTone = latency == null ? 'text-muted' : latency < 1000 ? 'text-positive' : latency <= 1500 ? 'text-warning' : 'text-negative'
+  const micLabel = status === 'connecting' ? 'Connecting…' : live ? (ptt ? 'Hold to talk' : 'Listening · tap to end') : 'Tap to start'
+  const siteName = siteInfo?.name ?? (site === 'MAA-C' ? 'Tower C · Chennai' : 'Tower B · Pune')
 
-      {/* transcript */}
-      <div ref={scroller} className="flex-1 space-y-2 overflow-y-auto px-3 py-3">
+  return (
+    <div className="mx-auto flex h-full max-w-md flex-col bg-ground">
+      {/* top bar: who, where, and whether Munshi is listening */}
+      <header className="bg-surface px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+        <div className="flex items-center justify-between">
+          <Wordmark />
+          <div className="flex items-center gap-3">
+            <span className="flex items-center gap-1.5 text-[13px] font-semibold"><span className={`h-2 w-2 rounded-full ${statusDot}`} />{statusWord}</span>
+            <button disabled={live} onClick={logout} className="press grid h-9 w-9 place-items-center rounded-[3px] text-muted hover:bg-raised disabled:opacity-30" aria-label="Log out" title={live ? 'End the session to log out' : 'Log out'}>
+              <Icon name="logout" size={18} />
+            </button>
+          </div>
+        </div>
+        <h1 className="mt-3 truncate text-[19px] font-semibold leading-tight tracking-[-0.01em]">{siteName}</h1>
+        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted">
+          <span className="flex items-center gap-1"><Icon name="user" size={14} />{me.name}</span>
+          <span>{LANG_LABEL[lang] ?? lang}</span>
+          <span className="tabular">Reply <b className={`font-semibold ${latTone}`}>{fmtMs(latency)}</b>{p50 != null && <> · median {fmtMs(p50)}</>}</span>
+          {usage?.enabled && <span className={`tabular ${usage.minutes_left < 3 ? 'font-semibold text-negative' : ''}`} title="AI voice minutes left today">{usage.minutes_left} of {usage.limits.minutes_per_day} min left</span>}
+          {ptt && <Pill>Hold-to-talk</Pill>}
+        </div>
+      </header>
+      <div className="hazard h-1.5" aria-hidden="true" />
+
+      {/* notices: each says what happened and what to do */}
+      {(status === 'reconnecting' || !online || queued > 0 || notice || (loud && status === 'ready')) && (
+        <div className="space-y-2 px-3 pt-3">
+          {status === 'reconnecting' && <Notice tone="warning" icon="refresh"
+            action={online && !forceOffline ? <button onClick={() => setForceOffline(true)} className="text-[13px] font-semibold underline">Record offline</button> : undefined}>
+            Reconnecting… जुड़ रहा है</Notice>}
+          {!online && <Notice tone="negative" icon="wifiOff">No network. Entries are saved on this phone and sent later.</Notice>}
+          {queued > 0 && <Notice tone="warning" icon="inbox">{queued} entr{queued > 1 ? 'ies' : 'y'} waiting to upload</Notice>}
+          {notice && <Notice icon="info" action={<button onClick={() => setNotice(null)} aria-label="Dismiss"><Icon name="x" size={16} /></button>}>{notice}</Notice>}
+          {loud && status === 'ready' && <Notice icon="volume" action={<button className="text-[13px] font-semibold underline" onClick={() => setLoud(false)}>OK</button>}>
+            Very loud here. Earphones help a lot, or turn on hold-to-talk.</Notice>}
+        </div>
+      )}
+
+      {/* conversation */}
+      <div ref={scroller} className="flex-1 space-y-2.5 overflow-y-auto px-3 py-3">
         {(!online || forceOffline) && <OfflinePanel site={site} userId={me.id} onChange={countQueue} />}
-        {bubbles.length === 0 && (
-          <div className="mt-10 text-center text-muted">
-            <div className="text-4xl">🎙</div>
-            <div className="mt-2 text-lg font-semibold text-ink">{live ? t.listening : t.tap}</div>
-            <div className="mt-1 text-sm">"Ambuja ka truck aaya, 380 bag, challan 4417"</div>
+        {bubbles.length === 0 && (online && !forceOffline) && (
+          <div className="cut-br mt-2 overflow-hidden bg-surface">
+            <div className="p-5">
+              <div className="spec">{live ? 'Munshi is listening' : 'How it works'}</div>
+              <p className="mt-2 text-[22px] font-semibold leading-snug tracking-[-0.01em]">{live ? t.listening : 'Say the delivery in one go.'}</p>
+              <p className="mt-2 text-[15px] text-ink-2">“Ambuja ka truck aaya, 380 bag cement, challan 4417”</p>
+              <ol className="spec-rule mt-4 space-y-2.5 pt-4 text-[15px]">
+                {[['mic', 'Speak. Correct yourself any time: “400… nahi, 380”.'], ['camera', 'Snap the challan if you have it.'], ['check', 'Munshi reads it back. Say “haan” or tap Yes. Nothing is saved before that.']].map(([ic, txt]) => (
+                  <li key={ic} className="flex gap-3"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-[3px] bg-raised"><Icon name={ic as IconName} size={16} /></span><span className="pt-0.5">{txt}</span></li>
+                ))}
+              </ol>
+            </div>
           </div>
         )}
-        {bubbles.map((b) => (
+        {bubbles.map((b) => b.role === 'system' ? (
+          <div key={b.id} className="slide-in flex items-center justify-center gap-1.5 py-0.5 text-center text-[13px] text-muted">{b.text}</div>
+        ) : (
           <div key={b.id} className={`slide-in flex ${b.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-            <div className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-[17px] leading-snug shadow-sm ${
-              b.role === 'user' ? 'rounded-br-md bg-card text-ink' : b.role === 'agent' ? 'rounded-bl-md bg-ink text-white' : 'bg-transparent text-sm text-muted shadow-none'} ${b.live ? 'opacity-70' : ''}`}>
+            <div className={`max-w-[86%] px-4 py-2.5 text-[17px] leading-snug ${b.role === 'user' ? 'rounded-[14px] rounded-br-[3px] bg-surface text-ink' : 'rounded-[14px] rounded-bl-[3px] bg-ink text-white'} ${b.live ? 'opacity-60' : ''}`}>
+              <div className={`mb-0.5 text-[11px] font-semibold ${b.role === 'user' ? 'text-muted' : 'text-white/55'}`}>{b.role === 'user' ? 'You' : 'Munshi'}</div>
               {b.text}
             </div>
           </div>
         ))}
         {basket.length > 1 && (
-          <div className="slide-in rounded-2xl border-2 border-dashed border-saffron bg-saffron/5 p-3">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-sm font-bold uppercase tracking-wide text-saffron-d">🧺 {basket.length} entries waiting</span>
-              <button className="rounded-lg bg-ink px-3 py-2 text-sm font-bold text-white" onClick={() => client.current?.json({ type: 'confirm_tap', draft_ids: basket.map((b) => b.draft_id) })}>Confirm all ✓</button>
-            </div>
-            {basket.map((b) => (
-              <div key={b.draft_id} className="flex justify-between border-t border-saffron/20 py-1.5 text-[15px]">
-                <span><b>{b.vendor?.split(' ')[0]}</b> · {b.lines.map((l: any) => `${l.qty} ${l.uom} ${l.item ?? ''}`).join(' + ')}</span>
-                <span className="tabular text-muted">#{b.challan_no}</span>
+          <div className="slide-in cut-br overflow-hidden bg-surface">
+            <div className="hazard h-1" aria-hidden="true" />
+            <div className="p-4">
+              <div className="mb-2 flex items-center justify-between gap-3">
+                <span className="text-[15px] font-semibold">{basket.length} entries waiting for your yes</span>
+                <Button variant="primary" size="md" icon="check" onClick={() => client.current?.json({ type: 'confirm_tap', draft_ids: basket.map((b) => b.draft_id) })}>Confirm all</Button>
               </div>
-            ))}
+              {basket.map((b) => (
+                <div key={b.draft_id} className="flex justify-between gap-3 border-t border-rule py-2 text-[15px]">
+                  <span className="min-w-0"><b className="font-semibold">{b.vendor?.split(' ')[0]}</b> · {b.lines.map((l: any) => `${l.qty} ${l.uom} ${l.item ?? ''}`).join(' + ')}</span>
+                  <span className="tabular shrink-0 text-muted">#{b.challan_no}</span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
         {card && <ReadbackCard card={card} onConfirm={(id) => client.current?.json({ type: 'confirm_tap', draft_id: id })}
           onUndo={() => client.current?.sendText('Last entry undo karo')} onClose={() => setCard(null)} />}
         {tools.length > 0 && (
-          <div className="rounded-xl border border-line bg-card/70 px-3 py-2 font-mono text-xs">
+          <div className="bg-surface px-4 py-3">
+            <div className="spec mb-1.5">What Munshi checked</div>
             {tools.map((r) => (
-              <div key={r.id} className="flex justify-between py-0.5">
-                <span className={r.ok ? 'text-ok' : 'text-bad'}>{r.ok ? '✓' : '!'} {r.name}{r.note ? ` · ${r.note}` : ''}</span>
-                <span className="tabular text-muted">{fmtMs(r.ms)}</span>
+              <div key={r.id} className="flex items-center gap-2 py-1 text-[14px]">
+                <Icon name={r.ok ? 'check' : 'alert'} size={16} className={r.ok ? 'text-positive' : 'text-negative'} />
+                <span className="min-w-0 flex-1 truncate">{TOOL_LABEL[r.name] ?? r.name.replace(/_/g, ' ')}{r.note ? <span className="text-muted"> · {NEXT_LABEL[r.note] ?? r.note}</span> : ''}</span>
+                <span className="tabular text-[13px] text-muted">{fmtMs(r.ms)}</span>
               </div>
             ))}
           </div>
@@ -311,34 +351,46 @@ export default function Site() {
 
       {/* typed input */}
       {typing && (
-        <form className="flex gap-2 border-t border-line bg-card px-3 py-2" onSubmit={(e) => { e.preventDefault(); if (text.trim()) { client.current?.sendText(text); push('user', text, false); setText('') } }}>
-          <input className="flex-1 rounded-lg border border-line px-3 py-2 text-base" value={text} onChange={(e) => setText(e.target.value)} placeholder={t.type} />
-          <button className="rounded-lg bg-ink px-4 font-semibold text-white">↵</button>
+        <form className="flex gap-2 border-t border-border bg-surface px-3 py-2" onSubmit={(e) => { e.preventDefault(); if (text.trim()) { client.current?.sendText(text); push('user', text, false); setText('') } }}>
+          <input autoFocus className="h-11 flex-1 rounded-[3px] border border-control bg-surface px-3 text-base outline-none focus:border-ink" value={text} onChange={(e) => setText(e.target.value)} placeholder={t.type} aria-label="Type a message" />
+          <Button variant="primary" size="md" icon="send" aria-label="Send" disabled={!text.trim()}>Send</Button>
         </form>
       )}
 
-      {/* controls */}
-      <footer className="flex items-center justify-between gap-3 bg-card px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 shadow-[0_-4px_20px_rgba(11,27,58,.08)]">
-        <div className="flex flex-col gap-2">
-          <button className="h-12 w-12 rounded-full border border-line text-xl" onClick={() => setTyping((v) => !v)} aria-label="keyboard">⌨</button>
-          <button disabled={live} className={`h-9 rounded-full border px-2 text-xs font-semibold ${ptt ? 'border-ink bg-ink text-white' : 'border-line text-muted'} disabled:opacity-40`} onClick={() => setPtt((v) => !v)}>PTT</button>
-        </div>
-        <div className="relative flex flex-col items-center">
-          <button
-            aria-label="microphone"
-            className={`grid h-24 w-24 place-items-center rounded-full text-4xl text-white transition ${live ? 'bg-saffron mic-live' : 'bg-ink'} ${agentPlaying ? 'ring-4 ring-ink/30' : ''}`}
-            onClick={() => (!live ? start(true) : !ptt ? stop() : undefined)}
-            onPointerDown={() => live && ptt && client.current?.pttDown()}
-            onPointerUp={() => live && ptt && client.current?.pttUp()}
-            style={live && speaking ? { transform: `scale(${1 + Math.min(level * 4, 0.12)})` } : undefined}
-          >
-            {live ? (ptt ? '✋' : '■') : '🎙'}
+      {/* controls: three labelled actions, the mic in the middle */}
+      <footer className="border-t border-border bg-surface px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+        <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-2">
+          <button className={`press flex flex-col items-center gap-1 rounded-[3px] py-2 text-[13px] font-medium ${typing ? 'bg-raised text-ink' : 'text-ink-2 hover:bg-raised'}`} onClick={() => setTyping((v) => !v)} aria-pressed={typing}>
+            <Icon name="keyboard" size={24} />Type
           </button>
-          <span className="mt-1 text-xs text-muted">{live ? (ptt ? 'Hold to talk' : 'Tap to stop') : 'Start'}</span>
+          <div className="flex flex-col items-center">
+            <button
+              aria-label={micLabel}
+              className={`grid h-[84px] w-[84px] place-items-center rounded-full text-white transition ${live ? 'bg-signal mic-live' : 'bg-ink hover:bg-ink-2'} ${agentPlaying ? 'ring-4 ring-steel/40' : ''}`}
+              onClick={() => (!live ? start(true) : !ptt ? stop() : undefined)}
+              onPointerDown={() => live && ptt && client.current?.pttDown()}
+              onPointerUp={() => live && ptt && client.current?.pttUp()}
+              style={live && speaking ? { transform: `scale(${1 + Math.min(level * 4, 0.12)})` } : undefined}
+            >
+              <Icon name={live ? (ptt ? 'hand' : 'stop') : 'mic'} size={34} stroke={2} />
+            </button>
+            <span className="mt-1.5 text-[13px] font-semibold">{micLabel}</span>
+          </div>
+          <button disabled={!live} className="press flex flex-col items-center gap-1 rounded-[3px] py-2 text-[13px] font-medium text-ink-2 hover:bg-raised disabled:text-steel disabled:hover:bg-transparent" onClick={() => setCamera('challan')} title={live ? t.photo : 'Start first'}>
+            <Icon name="camera" size={24} />Challan
+          </button>
         </div>
-        <div className="flex flex-col gap-2">
-          <button disabled={!live} className="grid h-14 w-14 place-items-center rounded-full bg-ink text-2xl text-white disabled:opacity-40" onClick={() => setCamera('challan')} aria-label={t.photo}>📷</button>
-          <button disabled={!live} className="h-9 rounded-full border border-line px-2 text-xs font-semibold text-muted disabled:opacity-40" onClick={() => setCamera('truck')}>🚚 Truck</button>
+        <div className="mt-2 flex items-center justify-between border-t border-rule pt-2 text-[13px]">
+          <label className={`flex items-center gap-2 ${live ? 'text-steel' : 'text-ink-2'}`} title={live ? 'Change before starting' : 'For very loud sites'}>
+            <button role="switch" aria-checked={ptt} disabled={live} onClick={() => setPtt((v) => !v)}
+              className={`relative h-5 w-9 rounded-full transition-colors ${ptt ? 'bg-ink' : 'bg-control'} disabled:opacity-50`}>
+              <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-[left] ${ptt ? 'left-[18px]' : 'left-0.5'}`} />
+            </button>
+            Hold-to-talk
+          </label>
+          <button disabled={!live} className="press flex items-center gap-1.5 rounded-[3px] px-2 py-1 font-medium text-ink-2 hover:bg-raised disabled:text-steel" onClick={() => setCamera('truck')}>
+            <Icon name="truck" size={16} />Truck plate photo
+          </button>
         </div>
       </footer>
       {live && awaitIds.length > 0 && !camera && (

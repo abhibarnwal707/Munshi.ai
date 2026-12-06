@@ -1,25 +1,76 @@
 @import "tailwindcss";
 
+/* Industrial visual language after the VIKING KRAN reference: cool studio-grey ground, white plates, near-black ink,
+   and one signal red carried by diagonal hazard stripes, a slanted two-bar mark and stacked uppercase wordmark,
+   small spec-plate captions over dashed rules, and a diagonal cut where sections meet.
+   Structure follows the taste-skill achromatic-ledger app sheet (seed 927128537): colour on state and data, not chrome. */
 @theme {
-  --font-sans: "Noto Sans", "Noto Sans Devanagari", "Noto Sans Tamil", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
-  --color-ink: #0b1b3a;
-  --color-ink-2: #1d2f57;
-  --color-paper: #f4f1ea;
+  --font-sans: "Geist", "Noto Sans Devanagari", "Noto Sans Tamil", system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, monospace;
+
+  --color-ground: #eceef1;   /* studio grey */
+  --color-surface: #ffffff;
+  --color-raised: #e3e6ea;
+  --color-active: #dde1e6;
+  --color-border: #dcdfe4;
+  --color-rule: #eaecef;
+  --color-control: #c4c9d0;
+  --color-steel: #8b9198;
+  --color-ink: #141414;
+  --color-ink-2: #2c2f33;
+  --color-muted: #5a5f66;    /* 5.4:1 on the ground */
+  --color-signal: #c62f2f;   /* the one hue: live state, the mark, the one primary field action */
+  --color-signal-d: #a52323;
+  --color-signal-soft: #fbeaea;
+
+  --color-positive: #247b50;
+  --color-negative: #c4242a;
+  --color-warning: #92400e;
+  --color-pos-bg: #dcfae5; --color-pos-ink: #04250e;
+  --color-neg-bg: #ffedea; --color-neg-ink: #831c1e;
+  --color-warn-bg: #fff4d6; --color-warn-ink: #7a3a06;
+
+  /* legacy names, kept so nothing unstyled slips through */
+  --color-paper: #eceef1;
   --color-card: #ffffff;
-  --color-saffron: #f07a1a;
-  --color-saffron-d: #c85e0b;
-  --color-ok: #138a4a;
-  --color-warn: #b7791f;
-  --color-bad: #c0262d;
-  --color-muted: #5b6478;
-  --color-line: #dcd6c8;
+  --color-line: #dcdfe4;
+  --color-ok: #247b50;
+  --color-bad: #c4242a;
+  --color-warn: #92400e;
+  --color-saffron: #c62f2f;
+  --color-saffron-d: #a52323;
 }
 
 html, body, #root { height: 100%; }
-body { background: var(--color-paper); color: var(--color-ink); -webkit-tap-highlight-color: transparent; }
-.tabular { font-variant-numeric: tabular-nums; }
-@keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 rgba(240,122,26,.55);} 100% { box-shadow: 0 0 0 28px rgba(240,122,26,0);} }
-.mic-live { animation: pulse-ring 1.4s ease-out infinite; }
-@keyframes slide-in { from { opacity: 0; transform: translateY(6px);} to { opacity: 1; transform: none;} }
-.slide-in { animation: slide-in .18s ease-out; }
+body {
+  background: var(--color-ground); color: var(--color-ink);
+  font-family: var(--font-sans); font-size: 15px; line-height: 1.45;
+  -webkit-tap-highlight-color: transparent; -webkit-font-smoothing: antialiased;
+}
+.tabular, .num { font-variant-numeric: tabular-nums; }
+:focus-visible { outline: 2px solid var(--color-ink); outline-offset: 2px; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+
+/* feedback motion only: press, a row arriving, the live mic */
+.press { transition: transform .08s ease, background-color .15s ease, border-color .15s ease; }
+.press:active:not(:disabled) { transform: scale(.97); }
+@keyframes arrive { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.slide-in { animation: arrive .16s ease-out; }
+@keyframes ring { 0% { box-shadow: 0 0 0 0 rgba(198,47,47,.45); } 100% { box-shadow: 0 0 0 22px rgba(198,47,47,0); } }
+.mic-live { animation: ring 1.5s ease-out infinite; }
+@keyframes blink { 50% { opacity: .35; } }
+.blink { animation: blink 1.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .slide-in, .mic-live, .blink { animation: none; }
+  .press { transition: none; }
+}
+/* reference motifs: hard-stop stripes are the hazard pattern from the VIKING KRAN reference, not a colour fade (taste-skill-ignore) */
+.hazard { background: repeating-linear-gradient(135deg, var(--color-signal) 0 9px, #fff 9px 18px); } /* taste-skill-ignore */
+.hazard-ink { background: repeating-linear-gradient(135deg, var(--color-ink) 0 9px, transparent 9px 18px); } /* taste-skill-ignore */
+.spec { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--color-muted); }
+.spec-rule { border-top: 1px dashed var(--color-control); }
+.cut-br { clip-path: polygon(0 0, 100% 0, 100% calc(100% - 18px), calc(100% - 18px) 100%, 0 100%); }
+.cut-tl { clip-path: polygon(18px 0, 100% 0, 100% 100%, 0 100%, 0 18px); }
+.wordmark { font-weight: 800; text-transform: uppercase; letter-spacing: -.01em; line-height: .92; color: var(--color-signal); }
+@media print { body { background: #fff; } }

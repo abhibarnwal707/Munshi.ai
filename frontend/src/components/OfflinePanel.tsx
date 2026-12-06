@@ -2,11 +2,12 @@
 // On reconnect the queue uploads; the server makes drafts that still need a spoken or tapped "haan".
 import { useEffect, useRef, useState } from 'react'
 import { CameraOverlay } from './Camera'
+import { Button, Icon, Pill } from './ui'
 import { EntryRecorder, listEntries, newId, putEntry, deleteEntry, type OfflineEntry } from '../lib/offline'
 
-const STATUS: Record<string, string> = {
-  queued: '⏳ waiting for network', uploading: '⬆ uploading…', uploaded: '✅ uploaded · confirm in Munshi',
-  needs_confirm: '✋ needs your confirm', posted: '✔ posted', failed: '⚠ upload failed · will retry',
+const STATUS: Record<string, [string, 'neutral' | 'warning' | 'positive' | 'negative']> = {
+  queued: ['Waiting for network', 'neutral'], uploading: ['Uploading…', 'neutral'], uploaded: ['Uploaded · confirm with Munshi', 'warning'],
+  needs_confirm: ['Needs your yes', 'warning'], posted: ['Posted', 'positive'], failed: ['Upload failed · will retry', 'negative'],
 }
 
 export function OfflinePanel({ site, userId, onChange }: { site: string; userId: number; onChange: () => void }) {
@@ -56,33 +57,40 @@ export function OfflinePanel({ site, userId, onChange }: { site: string; userId:
   }
 
   return (
-    <div className="space-y-3 rounded-2xl border-2 border-warn bg-warn/10 p-4">
-      <div className="text-sm font-bold uppercase tracking-wide text-ink">📴 Offline mode · entries are saved on this phone</div>
-      <div className="text-[15px] text-ink-2">Bolo: vendor, maal, quantity, challan number. Network aane par Munshi sab bhej dega, aur aap confirm karenge.</div>
-      <div className="flex items-center gap-3">
-        <button onClick={toggle} className={`grid h-20 w-20 shrink-0 place-items-center rounded-full text-3xl text-white ${recording ? 'bg-bad mic-live' : 'bg-ink'}`} aria-label="record entry">
-          {recording ? '■' : '🎙'}
-        </button>
-        <div className="min-w-0 flex-1 text-sm">
-          {recording ? <b>Recording… {secs}s</b> : audio ? <b>✔ Voice recorded ({Math.round(audio.blob.size / 1024)} KB)</b> : 'Tap to record one entry'}
-          <div className="mt-1 flex gap-2">
-            <button onClick={() => setCamera(true)} className="rounded-lg border border-line bg-card px-3 py-2 font-semibold">📷 {photo ? 'Retake' : 'Challan photo'}</button>
-            <button disabled={!audio || recording} onClick={save} className="rounded-lg bg-ink px-3 py-2 font-bold text-white disabled:opacity-40">Save entry</button>
+    <div className="cut-br overflow-hidden bg-surface">
+      <div className="hazard-ink h-1.5 opacity-80" aria-hidden="true" />
+      <div className="space-y-3 p-4">
+        <div>
+          <div className="spec">Offline mode</div>
+          <p className="mt-1 text-[17px] font-semibold leading-snug">Entries are saved on this phone.</p>
+          <p className="mt-1 text-[15px] text-ink-2">Bolo: vendor, maal, quantity, challan number. Network aane par Munshi sab bhej dega, aur aap confirm karenge.</p>
+        </div>
+        <div className="flex items-center gap-4">
+          <button onClick={toggle} className={`press grid h-20 w-20 shrink-0 place-items-center rounded-full text-white ${recording ? 'bg-signal mic-live' : 'bg-ink'}`} aria-label={recording ? 'Stop recording' : 'Record one entry'}>
+            <Icon name={recording ? 'stop' : 'mic'} size={32} stroke={2} />
+          </button>
+          <div className="min-w-0 flex-1 text-[15px]">
+            {recording ? <b className="tabular font-semibold">Recording… {secs} s · tap to stop</b> : audio ? <b className="font-semibold">Voice recorded ({Math.round(audio.blob.size / 1024)} KB)</b> : <span className="text-ink-2">Tap to record one entry</span>}
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button size="md" icon="camera" onClick={() => setCamera(true)}>{photo ? 'Retake photo' : 'Challan photo'}</Button>
+              <Button variant="primary" size="md" icon="check" disabled={!audio || recording} onClick={save}>Save entry</Button>
+            </div>
           </div>
         </div>
+        {err && <div className="text-sm text-negative">{err}</div>}
+        {items.length > 0 && (
+          <ul className="border-t border-rule">
+            {items.map((e) => (
+              <li key={e.id} className="flex items-center gap-2 border-b border-rule py-2.5 text-sm">
+                <span className="tabular w-12 text-muted">{new Date(e.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                <span className="flex min-w-0 flex-1 items-center gap-1.5 text-ink-2"><Icon name="mic" size={15} />{e.photo && <Icon name="camera" size={15} />}</span>
+                <Pill tone={STATUS[e.status]?.[1] ?? 'neutral'}>{STATUS[e.status]?.[0] ?? e.status}</Pill>
+                {['uploaded', 'posted'].includes(e.status) && <button className="press grid h-8 w-8 place-items-center rounded-[3px] text-muted hover:bg-raised" aria-label="Remove from list" onClick={async () => { await deleteEntry(e.id); refresh() }}><Icon name="x" size={16} /></button>}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
-      {err && <div className="text-sm text-bad">{err}</div>}
-      {items.length > 0 && (
-        <ul className="divide-y divide-line rounded-xl bg-card text-sm">
-          {items.map((e) => (
-            <li key={e.id} className="flex items-center justify-between gap-2 px-3 py-2">
-              <span>{new Date(e.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · {e.photo ? '🎙+📷' : '🎙'}</span>
-              <span className="text-xs font-semibold">{STATUS[e.status] ?? e.status}</span>
-              {['uploaded', 'posted'].includes(e.status) && <button className="text-xs text-muted" onClick={async () => { await deleteEntry(e.id); refresh() }}>✕</button>}
-            </li>
-          ))}
-        </ul>
-      )}
       {camera && <CameraOverlay kind="challan" auto={false} onCapture={(b) => { setPhoto(b); setCamera(false) }} onClose={() => setCamera(false)} />}
     </div>
   )
