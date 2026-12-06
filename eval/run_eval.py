@@ -23,6 +23,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -356,6 +357,7 @@ async def main() -> None:
     ap.add_argument("--pin", default=os.getenv("DEMO_PIN") or _env_file("DEMO_PIN"))
     ap.add_argument("--label", default="")
     ap.add_argument("--cases", default=str(ROOT / "testset" / "cases.jsonl"), help="cases file (e.g. cases_real.jsonl)")
+    ap.add_argument("--seed", type=int, default=0, help="noise seed (repeat runs with 0, 1, 2)")
     ap.add_argument("--talker-snr", type=float, default=None,
                     help="also mix a competing talker (other numbers, same language) at this SNR in dB")
     ap.add_argument("--split", choices=["dev", "test", "all"], default=None,
@@ -400,7 +402,7 @@ async def main() -> None:
             case, snr = q.get_nowait()
             await asyncio.to_thread(reset, port, a.pin)
             try:
-                rec = await run_job(case, snr, port, bank, seed=hash((case["id"], snr)) & 0xFFFF)
+                rec = await run_job(case, snr, port, bank, seed=zlib.crc32(f"{case['id']}|{snr}|{a.seed}".encode()) & 0xFFFF)
             except Exception as e:  # keep going, record the failure honestly
                 rec = {"id": case["id"], "lang": case["lang"], "intent": case["intent"], "variant": case["variant"],
                        "snr": "clean" if snr is None else snr, "error": f"{type(e).__name__}: {e}", "rounds": [],
@@ -420,7 +422,7 @@ async def main() -> None:
         out.close()
         for p in procs:
             p.terminate()
-    (run_dir / "config.json").write_text(json.dumps({"subset": a.subset, "split": split_name, "harness": "v3-confirm-repeat", "talker_snr": a.talker_snr, "snrs": [s if s is not None else "clean" for s in snrs],
+    (run_dir / "config.json").write_text(json.dumps({"subset": a.subset, "split": split_name, "harness": "v3-confirm-repeat", "seed": a.seed, "talker_snr": a.talker_snr, "snrs": [s if s is not None else "clean" for s in snrs],
                                                      "cases": len(cases), "workers": a.workers}, indent=1))
     print(f"done -> {run_dir}")
 
