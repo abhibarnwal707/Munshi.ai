@@ -29,7 +29,7 @@ QTY = Numeric(14, 3)
 MONEY = Numeric(14, 2)
 
 
-SCHEMA_VERSION = "7-timezone"  # bump when tables change: the demo DB is rebuilt + reseeded on startup
+SCHEMA_VERSION = "8-counters"  # bump when tables change: the demo DB is rebuilt + reseeded on startup
 
 
 class Base(DeclarativeBase):
@@ -316,6 +316,13 @@ class SiteInvite(Base):
     uses_left: Mapped[int] = mapped_column(Integer, default=1)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Counter(Base):
+    """Gap-free document numbers (GRN). Incremented with UPDATE … RETURNING, so concurrent commits never collide."""
+    __tablename__ = "counters"
+    name: Mapped[str] = mapped_column(String(32), primary_key=True)
+    value: Mapped[int] = mapped_column(Integer)
 
 
 class AppMeta(Base):

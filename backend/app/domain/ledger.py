@@ -29,6 +29,7 @@ from app.domain.models import (
     Attendance,
     AuditEvent,
     CashLedger,
+    Counter,
     Draft,
     ExceptionRecord,
     GRNLine,
@@ -65,12 +66,45 @@ FIRST_GRN_NO = 1027
 
 
 class CommitRejected(Exception):
-    def __init__(self, code: str, en: str, hi: str, ta: str) -> None:
+    def __init__(self, code: str, en: str, hi: str, ta: str, **data: Any) -> None:
         super().__init__(en)
-        self.code, self.en, self.hi, self.ta = code, en, hi, ta
+        self.code, self.en, self.hi, self.ta, self.data = code, en, hi, ta, data
 
     def as_dict(self) -> dict[str, Any]:
-        return {"ok": False, "code": self.code, "message_en": self.en, "message_hi": self.hi, "message_ta": self.ta}
+        return {"ok": False, "code": self.code, "message_en": self.en, "message_hi": self.hi, "message_ta": self.ta,
+                **self.data}
+
+
+async def next_number(db: AsyncSession, name: str = "grn", floor: int = 0) -> int:
+    """Atomically take the next number. The counter row stays locked until this transaction ends, so two
+    supervisors committing at once get consecutive numbers instead of a unique-constraint error."""
+    from sqlalchemy import update
+
+    r = await db.execute(update(Counter).where(Counter.name == name).values(value=Counter.value + 1)
+                         .returning(Counter.value))
+    v = r.scalar_one_or_none()
+    if v is not None:
+        return int(v)
+    # first use (or a database created before counters existed): start after the highest number in use
+    top = int((await db.execute(select(func.max(GRN.grn_no)))).scalar_one() or 0)
+    start = max(top + 1, floor)
+    try:
+        async with db.begin_nested():
+            db.add(Counter(name=name, value=start))
+    except IntegrityError:  # another transaction created it first
+        return await next_number(db, name, floor)
+    return start
+
+
+async def _duplicate_of(db: AsyncSession, posted_key: str) -> CommitRejected:
+    orig = (await db.execute(select(GRN).where(GRN.posted_key == posted_key))).scalar_one_or_none()
+    no = orig.grn_no if orig else None
+    return CommitRejected(
+        ExceptionType.DUPLICATE_CHALLAN.value,
+        f"This challan was already posted as GRN {no}." if no else "This challan was just posted.",
+        f"Ye challan GRN {no} mein pehle hi post ho chuka hai." if no else "Ye challan abhi post ho chuka hai.",
+        f"Indha challan GRN {no}-la munnaadiye post aachu." if no else "Indha challan ippo thaan post aachu.",
+        next_action=NextAction.BLOCK.name, original_grn_no=no)
 
 
 @dataclass(frozen=True)
@@ -516,7 +550,15 @@ async def commit_entry(db: AsyncSession, *, draft_id: str, session_id: str, conf
                                                policy))
             else:
                 results.append(await _commit_simple(db, num, session_id))
-        await db.commit()
+        keys = [f"{g.vendor_id}:{g.challan_no}" for g in grns]  # read before a rollback expires the objects
+        try:
+            await db.commit()
+        except IntegrityError as e:
+            await db.rollback()
+            if keys:
+                raise await _duplicate_of(db, keys[0]) from e
+            raise CommitRejected("conflict", "Please try again.", "Dobara koshish kijiye.",
+                                 "Thirumba try pannunga.") from e
         if len(results) == 1:
             return results[0]
         return {"ok": True, "status": "posted", "count": len(results), "results": results,
@@ -546,10 +588,15 @@ async def _post_grn(db: AsyncSession, gid: int, session_id: str, confirmation_te
         raise CommitRejected("not_postable", "This entry cannot be posted.", "Ye entry post nahi ho sakti.",
                              "Indha entry post panna mudiyaadhu.")
 
-    grn_max = (await db.execute(select(func.max(GRN.grn_no)))).scalar_one()
-    g.grn_no = max(int(grn_max or 0) + 1, FIRST_GRN_NO)
-    g.posted_key = f"{g.vendor_id}:{g.challan_no}"
+    key = f"{g.vendor_id}:{g.challan_no}"
+    g.grn_no = await next_number(db, "grn", FIRST_GRN_NO)
+    g.posted_key = key
     g.status, g.posted_at = "posted", _now()
+    try:
+        await db.flush()  # claim the vendor+challan key now, before any other query autoflushes it
+    except IntegrityError as e:  # the same vendor + challan was posted by someone else a moment ago
+        await db.rollback()
+        raise await _duplicate_of(db, key) from e
     g.evidence = {**(g.evidence or {}), "confirmation_text": confirmation_text, "confirm_transcript": user_transcript,
                   "tapped": tapped, "geo": geo, "confirmed_at": g.posted_at.isoformat()}
     lines = list((await db.execute(select(GRNLine).where(GRNLine.grn_id == g.id).order_by(GRNLine.line_no))).scalars())
@@ -596,10 +643,9 @@ async def _post_grn(db: AsyncSession, gid: int, session_id: str, confirmation_te
                     f"GRN {g.grn_no}: {', '.join(pending)} sent to {ap.assigned_to}", grn_no=g.grn_no)
     try:
         await db.flush()
-    except IntegrityError as e:
+    except IntegrityError as e:  # the same vendor + challan was posted by someone else a moment ago
         await db.rollback()
-        raise CommitRejected("duplicate", "This challan was just posted.", "Ye challan abhi post ho chuka hai.",
-                             "Indha challan ippo thaan post aachu.") from e
+        raise await _duplicate_of(db, key) from e
     stock_info = []
     for ln in lines:
         st = await stock_status(db, g.site_id, ln.item_id)

@@ -32,6 +32,7 @@ from app.domain.models import (
     Attendance,
     AuditEvent,
     CashLedger,
+    Counter,
     ExceptionRecord,
     GRNLine,
     InventoryLedger,
@@ -196,6 +197,7 @@ async def seed(db: AsyncSession) -> None:
     # ---- deliver the past instalments (chronological), with scripted exceptions
     history.sort(key=lambda h: (h["due"], h["po"].po_no))
     first_no = 1027 - len(history)
+    await db.merge(Counter(name="grn", value=first_no + len(history) - 1))  # next live GRN is 1027
     receipts: dict[tuple[str, str], D] = {}
     for n, h in enumerate(history):
         code, vname, iname = h["site"], h["vendor"], h["item"]
