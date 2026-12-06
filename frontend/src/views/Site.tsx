@@ -259,6 +259,7 @@ export default function Site() {
   useEffect(() => {
     const typingIn = (e: KeyboardEvent) => e.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)
     const down = (e: KeyboardEvent) => {
+      if (e.code === 'Escape' && live && !typingIn(e)) { e.preventDefault(); stop(); return }
       if (e.code !== 'Space' || typingIn(e) || e.repeat) return
       e.preventDefault()
       if (!live) start(true); else if (ptt) client.current?.pttDown(); else stop()
@@ -454,11 +455,12 @@ export default function Site() {
               {micButton(true)}
               <div className="min-w-0 flex-1">
                 <div className="text-[17px] font-semibold">{micLabel}</div>
-                <div className="text-[13px] text-muted">{live ? (ptt ? 'Hold Space while you speak' : 'Space to end') : 'or press Space'}</div>
+                <div className="text-[13px] text-muted">{live ? (ptt ? 'Hold Space while you speak · Esc to end' : 'Space or Esc to end') : 'or press Space'}</div>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Button size="sm" icon="keyboard" onClick={() => setTyping((v) => !v)} className={typing ? 'border-ink' : ''}>Type</Button>
                   <Button size="sm" icon="file" disabled={!live} onClick={() => pickPhoto('challan')}>Upload challan</Button>
                   <Button size="sm" icon="truck" disabled={!live} onClick={() => pickPhoto('truck')}>Truck photo</Button>
+                  {live && <Button size="sm" variant="danger" icon="stop" onClick={() => stop()}>End</Button>}
                 </div>
               </div>
             </div>
@@ -482,7 +484,7 @@ export default function Site() {
           </button>
         </div>
         <div className="mt-2 flex items-center justify-between border-t border-rule pt-2 text-[13px]">
-          {pttSwitch}
+          {live && ptt ? <button className="press flex items-center gap-1.5 rounded-[3px] px-2 py-1 font-semibold text-negative hover:bg-raised" onClick={() => stop()}><Icon name="stop" size={16} />End session</button> : pttSwitch}
           <button disabled={!live} className="press flex items-center gap-1.5 rounded-[3px] px-2 py-1 font-medium text-ink-2 hover:bg-raised disabled:text-steel" onClick={() => setCamera('truck')}>
             <Icon name="truck" size={16} />Truck plate
           </button>
