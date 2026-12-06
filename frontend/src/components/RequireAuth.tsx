@@ -1,9 +1,12 @@
+import { useState } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
+import { ConsentScreen, needsConsent } from './Consent'
 import { getSession } from '../lib/auth'
 
 export function RequireAuth({ role, children }: { role?: 'supervisor' | 'pm'; children: React.ReactNode }) {
   const loc = useLocation()
   const s = getSession()
+  const [, rerender] = useState(0)
   if (!s) return <Navigate to={`/login?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />
   if (role && s.user.role !== role) {
     return (
@@ -15,5 +18,6 @@ export function RequireAuth({ role, children }: { role?: 'supervisor' | 'pm'; ch
       </div>
     )
   }
+  if (needsConsent(s.user.id)) return <ConsentScreen uid={s.user.id} onDone={() => rerender((n) => n + 1)} />
   return <>{children}</>
 }

@@ -38,6 +38,10 @@ What the prototype protects, how, and what it does **not** cover. Code reference
 ## Analytics data
 - Names, absent workers, truck plates and accounts are replaced by Sensitive Data Protection deterministic tokens before export to BigQuery; GPS is coarsened. Analysts run as per-site service accounts limited by row-level security; raw transcripts are reachable only through authorized views.
 
+## Retention and consent
+- A daily job (`POST /api/maintenance/retention`, Cloud Scheduler) removes voice transcripts from GRN evidence after 90 days and deletes offline voice notes after 30 days. The posting, photo, GPS and the fact of a voice/tap confirmation stay as dispute evidence. Bucket lifecycle rules (`infra/retention.json`): offline audio and greeting clips 30 days, photos 3 years.
+- A data notice (what is recorded, why, how long; English with Hindi and Tamil summaries) is shown once per account per device; acceptance is written to the audit trail.
+
 ## Secrets and supply chain
 - Secrets live in Secret Manager (`munshi-auth-secret`, `munshi-db-url`, `munshi-demo-password`, `munshi-pm-code`, `munshi-demo-pin`, `munshi-dlp-key`, `munshi-cron-secret`, `munshi-vapid-*`) and the gitignored `backend/.env` for local development. No service-account keys exist.
 - CI runs gitleaks over the full git history, `pip-audit` and `npm audit` on runtime dependencies, plus ruff, `mypy --strict` on the domain layer and the test suites (`.github/workflows/ci.yml`).
@@ -46,6 +50,5 @@ What the prototype protects, how, and what it does **not** cover. Code reference
 ## Not covered (known limits)
 - One Cloud Run instance (`--max-instances=1`): live sessions, the event bus and the single-session lock are in process memory.
 - No MFA, password reset or account lockout UI; no admin user-management screen.
-- No data-retention jobs yet (planned: transcripts 90 days, photos for the dispute window, GCS lifecycle rules) and no DPDP consent screen.
 - Rate limits and tickets are in memory and reset on restart.
 - No penetration test or formal threat model has been done.

@@ -27,4 +27,13 @@ if gcloud scheduler jobs describe munshi-daily-report --location="${REGION}" >/d
 else
   gcloud scheduler jobs create http munshi-daily-report "${ARGS[@]}"
 fi
+# daily retention: old transcripts and offline recordings (docs/security.md), plus bucket lifecycle rules
+RARGS=(--location="${REGION}" --schedule="30 2 * * *" --time-zone="Asia/Kolkata" --http-method=POST
+       --uri="${URL}/api/maintenance/retention" --headers="X-Cron-Secret=${SECRET}" --attempt-deadline=300s)
+if gcloud scheduler jobs describe munshi-retention --location="${REGION}" >/dev/null 2>&1; then
+  gcloud scheduler jobs update http munshi-retention "${RARGS[@]}"
+else
+  gcloud scheduler jobs create http munshi-retention "${RARGS[@]}"
+fi
+gcloud storage buckets update "gs://${PROJECT_ID}-media" --lifecycle-file="$(dirname "$0")/retention.json"
 echo "Daily report job: 19:00 Asia/Kolkata -> ${URL}/api/reports/daily/run"

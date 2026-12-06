@@ -1,0 +1,7 @@
+{
+  "rule": [
+    {"action": {"type": "Delete"}, "condition": {"age": 30, "matchesPrefix": ["offline/"]}},
+    {"action": {"type": "Delete"}, "condition": {"age": 30, "matchesPrefix": ["greetings/"]}},
+    {"action": {"type": "Delete"}, "condition": {"age": 1095, "matchesPrefix": ["photos/"]}}
+  ]
+}

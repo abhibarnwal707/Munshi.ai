@@ -475,6 +475,29 @@ async def greeting(me: User = Depends(require_role("supervisor"))) -> Response:
                                                             "X-Greeting-Text": quote(text)})
 
 
+@router.post("/maintenance/retention")
+async def retention_job(request: Request) -> dict[str, Any]:
+    """Cloud Scheduler, daily: remove old voice transcripts and offline recordings. X-Cron-Secret header."""
+    import hmac
+
+    from app.services import retention
+
+    secret = get_settings().cron_secret
+    if not secret or not hmac.compare_digest(request.headers.get("x-cron-secret", "").encode(), secret.encode()):
+        raise HTTPException(403)
+    return {"ok": True, **(await retention.run())}
+
+
+@router.post("/me/consent")
+async def consent(me: User = Depends(current_user)) -> dict[str, Any]:
+    """The user accepted the data notice (what is recorded, why, for how long). Recorded in the audit trail."""
+    async with session_factory()() as db:
+        await ledger.audit(db, me.site_id, me.name, "consent_given", "user", me.id,
+                           f"{me.name} accepted the data notice (v1)", notice="v1")
+        await db.commit()
+    return {"ok": True, "notice": "v1"}
+
+
 @router.get("/photos/{pid}")
 async def get_photo(pid: str, me: User = Depends(current_user)) -> Response:
     meta = await photos.photo_meta(pid)
