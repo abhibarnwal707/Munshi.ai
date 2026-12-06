@@ -41,3 +41,11 @@ async def test_approximate_quantity_clarifies(client) -> None:  # type: ignore[n
                                         transcript="Ultratech ka truck, chaar sau bag ke aas paas, challan 9501")
     assert r["next_action"] == "CLARIFY"
     assert any(e.get("data", {}).get("reason") == "approximate" for e in r["exceptions"])
+
+
+@pytest.mark.parametrize(("text", "values"), [("टू मिस्त्री", [2]), ("आज 19 लोग, टू मिस्त्री", [19, 2]),
+                                              ("फाइव हंड्रेड बैग", [500]), ("सेवन मेसन", [7])])
+def test_english_numbers_in_devanagari(text: str, values: list[int]) -> None:
+    from app.domain.numbers import extract_numbers
+
+    assert [int(m.value) for m in extract_numbers(text)] == values

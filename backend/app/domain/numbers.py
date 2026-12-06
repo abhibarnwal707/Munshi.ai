@@ -103,8 +103,8 @@ _ta(800, "ennooru", "ennuru", "ennootri", "எண்ணூறு", "எண்ண
 _ta(900, "thollaayiram", "tholayiram", "தொள்ளாயிரம்")
 
 # Scale words.
-_HUNDRED = {"sau", "hundred", "hundreds", "सौ"}
-_THOUSAND = {"hazaar", "hazar", "hajar", "thousand", "हज़ार", "हजार", "aayiram", "ayiram", "ஆயிரம்"}
+_HUNDRED = {"sau", "hundred", "hundreds", "सौ", "हंड्रेड"}
+_THOUSAND = {"hazaar", "hazar", "hajar", "thousand", "थाउज़ेंड", "थाउजेंड", "हज़ार", "हजार", "aayiram", "ayiram", "ஆயிரம்"}
 _LAKH = {"lakh", "lac", "लाख", "latcham", "லட்சம்"}
 
 # Fraction prefixes / words.
@@ -184,6 +184,11 @@ def _build_table() -> dict[str, int]:
         add(_norm_roman(w), v)
     for w, v in _TA_WORDS.items():
         add(_norm_deva(w) if not w.isascii() else _norm_roman(w), v)
+    # English number words as Hindi ASR writes them ("टू मिस्त्री" = two masons; eval failure hin-055).
+    # "वन" (one) is left out on purpose: it also means "forest".
+    for w, v in {"टू": 2, "थ्री": 3, "फोर": 4, "फ़ोर": 4, "फाइव": 5, "फ़ाइव": 5, "सिक्स": 6, "सेवन": 7, "एट": 8,
+                 "नाइन": 9, "टेन": 10, "ट्वेंटी": 20, "थर्टी": 30, "फोर्टी": 40, "फिफ्टी": 50}.items():
+        add(_norm_deva(w), v)
     return table
 
 
