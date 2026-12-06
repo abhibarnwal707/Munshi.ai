@@ -97,9 +97,9 @@ def sniff_audio(data: bytes) -> str:
     raise ValueError("offline audio must be 16-bit WAV")
 
 
-async def save_audio(client_id: str, data: bytes) -> str:
+async def save_audio(client_id: str, data: bytes, prefix: str = "offline") -> str:
     s = get_settings()
-    key = f"offline/{client_id}.wav"
+    key = f"{prefix}/{client_id}.wav"
     if s.photo_store == "gcs":
         from google.cloud import storage
 

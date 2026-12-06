@@ -561,6 +561,55 @@ async def export_grns(fmt: str = "tally", start: str | None = None, end: str | N
                     headers={"Content-Disposition": f'attachment; filename="{name}-tally.xml"'})
 
 
+# ---------------------------------------------------------------- real-voice pilot (/record)
+
+_PILOT_RE = __import__("re").compile(r"^[a-z][a-z0-9]{1,23}$")
+
+
+def _pilot_ok(code: str) -> None:
+    import hmac
+
+    want = get_settings().pilot_code
+    if not want or not hmac.compare_digest(code.encode(), want.encode()):
+        raise HTTPException(403, "pilot link not valid")
+
+
+@router.get("/pilot/prompts")
+async def pilot_prompts(k: str) -> list[dict[str, Any]]:
+    """Prompts to read aloud (ground truth stays server-side, in eval/testset/real_prompts.jsonl)."""
+    from pathlib import Path as _P
+
+    _pilot_ok(k)
+    return json.loads((_P(__file__).resolve().parents[1] / "data" / "pilot_prompts.json").read_text())
+
+
+@router.post("/pilot/recordings")
+async def pilot_upload(k: str = Form(...), speaker: str = Form(...), prompt_id: str = Form(...),
+                       condition: str = Form("quiet"), consent: bool = Form(False),
+                       audio: UploadFile = File(...)) -> dict[str, Any]:
+    """One consented clip from a pilot speaker, stored as <speaker>_<prompt>_<quiet|noisy>.wav for
+    eval/import_real.py. Never used for anything but the evaluation."""
+    from app.services import offline
+
+    _pilot_ok(k)
+    if not consent:
+        raise HTTPException(400, "consent is required")
+    spk = speaker.strip().lower()
+    if not _PILOT_RE.match(spk) or condition not in ("quiet", "noisy") or not __import__("re").match(
+            r"^[HTE]\d{2}$", prompt_id):
+        raise HTTPException(400, "bad speaker / prompt / condition")
+    data = await audio.read()
+    if len(data) > 4 * 1024 * 1024:
+        raise HTTPException(413, "clip too long")
+    try:
+        offline.sniff_audio(data)
+    except ValueError as e:
+        raise HTTPException(415, str(e)) from e
+    key = await offline.save_audio(f"{spk}_{prompt_id}_{condition}", data, prefix="pilot")
+    bus.publish("pilot_clip", speaker=spk, prompt_id=prompt_id, condition=condition)
+    return {"ok": True, "key": key}
+
+
 @router.get("/photos/{pid}")
 async def get_photo(pid: str, me: User = Depends(current_user)) -> Response:
     meta = await photos.photo_meta(pid)

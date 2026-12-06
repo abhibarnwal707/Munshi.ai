@@ -39,3 +39,6 @@ eval/noise/raw/
 # local photo store
 backend/media/
 media/
+
+# real-voice pilot recordings (consented, never committed)
+eval/record/pilot/

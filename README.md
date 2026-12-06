@@ -111,7 +111,7 @@ From [`docs/eval-report.md`](docs/eval-report.md) and `docs/progress.md`. Number
 | Trend (dev split, after read-back) | 88.0% (re-ask off) → 91.7% / 86.1% / 88.0% (re-ask variants): differences within noise at n=108; see `docs/progress.md` |
 | Not yet measured | real human voices (pilot pending), barge-in stop time on the fixed case set, competing talker: those runs were cut off when the project's billing account closed mid-run |
 | Challan vision (12 photos incl. blurred/rotated) | **12/12** challan no., qty, rate, truck (`eval/vision_eval.py`) |
-| Backend tests | **521 passing** (domain, ledger, site isolation, auth and quotas, confirmation guard (192 cases), offline queue, escalation, reconnect, analyst SQL guardrails); frontend resampler tests run in Node |
+| Backend tests | **522 passing** (domain, ledger, site isolation, auth and quotas, confirmation guard (192 cases), offline queue, escalation, reconnect, analyst SQL guardrails); frontend resampler tests run in Node |
 
 ## Run it
 
