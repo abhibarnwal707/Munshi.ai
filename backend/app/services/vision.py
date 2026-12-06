@@ -49,10 +49,37 @@ PLATE_PROMPT = "Read the Indian vehicle registration plate on the truck. Upperca
 
 
 @lru_cache
-def _client() -> genai.Client:
+def _client(location: str | None = None) -> genai.Client:
     s = get_settings()
     return genai.Client(vertexai=s.google_genai_use_vertexai, project=s.google_cloud_project,
-                        location=s.vision_location)
+                        location=location or s.vision_location)
+
+
+def _retryable(e: Exception) -> bool:
+    code = getattr(e, "code", None) or getattr(e, "status_code", None)
+    return code in (403, 429, 500, 502, 503, 504)
+
+
+async def generate(attempts: int = 10, **kw: Any) -> Any:
+    """generate_content with retries. Observed 2026-12-06: the Flash endpoints (global / us) intermittently answer
+    403 "eligible paid billing account" for the same project and request that succeeds a moment later, so a 403 is
+    retried too, alternating between the configured location and the "us" multi-region, with a short backoff."""
+    import asyncio
+
+    s = get_settings()
+    locations = [s.vision_location] + [x for x in ("us", "global") if x != s.vision_location]
+    last: Exception | None = None
+    for i in range(attempts):
+        try:
+            return await _client(locations[i % len(locations)]).aio.models.generate_content(**kw)
+        except Exception as e:
+            if not _retryable(e):
+                raise
+            last = e
+            log.warning("flash call failed (%s), retry %d/%d", str(e)[:80], i + 1, attempts)
+            await asyncio.sleep(min(0.3 * (i + 1), 1.5))
+    assert last is not None
+    raise last
 
 
 def _cfg(schema: type[BaseModel]) -> types.GenerateContentConfig:
@@ -64,7 +91,7 @@ def _cfg(schema: type[BaseModel]) -> types.GenerateContentConfig:
 
 async def read_challan(image: bytes, mime: str) -> dict[str, Any]:
     s = get_settings()
-    resp = await _client().aio.models.generate_content(
+    resp = await generate(
         model=s.vision_model, contents=[types.Part.from_bytes(data=image, mime_type=mime), CHALLAN_PROMPT],
         config=_cfg(ChallanRead))
     parsed = resp.parsed if isinstance(resp.parsed, ChallanRead) else ChallanRead.model_validate_json(resp.text or "{}")
@@ -73,7 +100,7 @@ async def read_challan(image: bytes, mime: str) -> dict[str, Any]:
 
 async def read_plate(image: bytes, mime: str) -> dict[str, Any]:
     s = get_settings()
-    resp = await _client().aio.models.generate_content(
+    resp = await generate(
         model=s.vision_model, contents=[types.Part.from_bytes(data=image, mime_type=mime), PLATE_PROMPT],
         config=_cfg(PlateRead))
     parsed = resp.parsed if isinstance(resp.parsed, PlateRead) else PlateRead.model_validate_json(resp.text or "{}")

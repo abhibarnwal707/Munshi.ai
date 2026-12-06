@@ -73,14 +73,14 @@ def _cfg() -> types.GenerateContentConfig:
 
 async def extract(audio: bytes, audio_mime: str, photo: bytes | None = None,
                   photo_mime: str | None = None) -> dict[str, Any]:
-    from app.services.vision import _client
+    from app.services.vision import generate
 
     s = get_settings()
     parts: list[Any] = [types.Part.from_bytes(data=audio, mime_type=audio_mime)]
     if photo:
         parts.append(types.Part.from_bytes(data=photo, mime_type=photo_mime or "image/jpeg"))
     parts.append(PROMPT)
-    resp = await _client().aio.models.generate_content(model=s.vision_model, contents=parts, config=_cfg())
+    resp = await generate(model=s.vision_model, contents=parts, config=_cfg())
     parsed = resp.parsed if isinstance(resp.parsed, OfflineExtract) else \
         OfflineExtract.model_validate_json(resp.text or "{}")
     out = parsed.model_dump()

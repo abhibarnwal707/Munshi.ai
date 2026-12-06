@@ -36,8 +36,8 @@ function Row({ k, v }: { k: string; v: React.ReactNode }) {
 }
 
 /** The read-back as a printed goods-receipt slip: status band, the fields, the challan digits large. */
-export function ReadbackCard({ card, onConfirm, onUndo, onClose }: {
-  card: Card; onConfirm: (draftId: string) => void; onUndo: () => void; onClose: () => void
+export function ReadbackCard({ card, awaiting = false, onConfirm, onReject, onUndo, onClose }: {
+  card: Card; awaiting?: boolean; onConfirm: (draftId: string) => void; onReject?: () => void; onUndo: () => void; onClose: () => void
 }) {
   const [now, setNow] = useState(Date.now())
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 500); return () => clearInterval(t) }, [])
@@ -64,7 +64,7 @@ export function ReadbackCard({ card, onConfirm, onUndo, onClose }: {
   const band = state.tone === 'positive' ? 'bg-positive' : state.tone === 'warning' ? 'bg-amber' : state.tone === 'negative' ? 'bg-negative' : 'hazard'
 
   return (
-    <div className="slide-in cut-br overflow-hidden bg-surface" role="region" aria-label={title}>
+    <div className={`slide-in cut-br overflow-hidden bg-surface ${awaiting ? 'outline outline-2 -outline-offset-2 outline-ink' : ''}`} role="region" aria-label={title}>
       <div className={`h-1.5 ${band}`} aria-hidden="true" />
       <div className="p-4">
         <div className="flex items-start justify-between gap-3">
@@ -145,19 +145,31 @@ export function ReadbackCard({ card, onConfirm, onUndo, onClose }: {
           </div>
         )}
 
-        {((card.draft_id && !card.posted) || (card.kind === 'posted' && undoLeft > 0)) && (
-          <div className="mt-4 flex gap-2">
-            {card.draft_id && !card.posted && (
-              <Button variant="primary" size="xl" icon="check" className="flex-1" onClick={() => onConfirm(card.draft_id!)}>Yes, save it</Button>
-            )}
-            {card.kind === 'posted' && undoLeft > 0 && (
-              <Button variant="secondary" size="xl" icon="undo" className="flex-1" onClick={onUndo}>
-                Undo <span className="tabular font-normal text-muted">{Math.floor(undoLeft / 60)}:{String(undoLeft % 60).padStart(2, '0')}</span>
-              </Button>
-            )}
+        {card.draft_id && !card.posted && (
+          <div className="mt-4">
+            <div className={`mb-2 flex items-center gap-2 text-[13px] font-semibold ${awaiting ? 'text-ink' : 'text-muted'}`}>
+              <span className={`h-2 w-2 rounded-full ${awaiting ? 'blink bg-signal' : 'bg-control'}`} />
+              {awaiting ? 'Sahi hai? Say “haan”, or tap' : 'Listen to the read-back…'}
+            </div>
+            <div className="grid grid-cols-[1.4fr_1fr] gap-2">
+              <button disabled={!awaiting} onClick={() => onConfirm(card.draft_id!)}
+                className="press flex h-14 items-center justify-center gap-2 rounded-[3px] bg-positive text-[17px] font-bold text-white disabled:bg-raised disabled:text-steel">
+                <Icon name="check" size={20} stroke={2.5} />हाँ · Save
+              </button>
+              <button disabled={!awaiting} onClick={() => onReject?.()}
+                className="press flex h-14 items-center justify-center gap-2 rounded-[3px] border border-control bg-surface text-[17px] font-bold text-negative hover:border-negative disabled:border-raised disabled:text-steel">
+                <Icon name="x" size={20} stroke={2.5} />नहीं
+              </button>
+            </div>
           </div>
         )}
-        {card.draft_id && !card.posted && <p className="mt-2 text-center text-[13px] text-muted">Or say “haan”.</p>}
+        {card.kind === 'posted' && undoLeft > 0 && (
+          <div className="mt-4">
+            <Button variant="secondary" size="xl" icon="undo" className="w-full" onClick={onUndo}>
+              Undo <span className="tabular font-normal text-muted">{Math.floor(undoLeft / 60)}:{String(undoLeft % 60).padStart(2, '0')}</span>
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   )

@@ -71,7 +71,7 @@ class Settings(BaseSettings):
     quota_photos_per_day: int = 40
     quota_global_tokens_per_day: int = 5_000_000  # whole project
     session_max_minutes: int = 10
-    idle_timeout_seconds: int = 90  # no user speech -> close the live session
+    idle_timeout_seconds: int = 150  # no user speech -> close the live session (room for narration and the PM step)
     vapid_public_key: str = ""  # Web Push (base64url, uncompressed P-256); Secret Manager munshi-vapid-*
     vapid_private_key: str = ""
     vapid_subject: str = "https://munshi.example"  # contact URL sent to push services (no personal email)

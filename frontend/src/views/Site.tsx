@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { CameraOverlay } from '../components/Camera'
-import ConfirmOverlay from '../components/ConfirmOverlay'
 import { OfflinePanel } from '../components/OfflinePanel'
 import { listEntries, syncAll } from '../lib/offline'
 import { ReadbackCard, type Card } from '../components/ReadbackCard'
@@ -70,8 +69,11 @@ export default function Site() {
   const [level, setLevel] = useState(0)
   const [speaking, setSpeaking] = useState(false)
   const [agentPlaying, setAgentPlaying] = useState(false)
-  const [ptt, setPtt] = useState(params.get('ptt') === '1')
+  const [ptt, setPttRaw] = useState(() => params.get('ptt') === '1'
+    || (typeof matchMedia !== 'undefined' && !matchMedia('(pointer: coarse)').matches && localStorage.getItem('munshi.ptt') !== '0'))
+  const setPtt = (f: (v: boolean) => boolean) => setPttRaw((v) => { const n = f(v); localStorage.setItem('munshi.ptt', n ? '1' : '0'); return n })
   const [lang, setLang] = useState('hi')
+  const [paused, setPaused] = useState<null | 'away' | 'manual'>(null)
   const [camera, setCamera] = useState<null | 'challan' | 'truck'>(null)
   const [typing, setTyping] = useState(false)
   const [text, setText] = useState('')
@@ -100,6 +102,7 @@ export default function Site() {
   const onMessage = useCallback((m: LiveMsg) => {
     switch (m.type) {
       case 'status':
+        if (m.state === 'ready' && pendingPhoto.current) { const ph = pendingPhoto.current; pendingPhoto.current = null; client.current?.json({ type: 'photo', photo_id: ph.pid, kind: ph.kind }) }
         if (m.state === 'ready' && firstAudioMs.current != null) { client.current?.json({ type: 'turn_metric', first_audio_ms: firstAudioMs.current, source: 'greeting_clip' }); firstAudioMs.current = null }
         if (m.site) { setSiteInfo({ name: m.site.name, language: m.site.language, supervisor: m.site.supervisor }); setLang(m.site.language) }
         break
@@ -233,11 +236,18 @@ export default function Site() {
 
   async function stop() { await client.current?.stop(); client.current = null; setStatus('idle'); setTimeout(refreshUsage, 1500) }
 
+  const pendingPhoto = useRef<{ pid: string; kind: 'challan' | 'truck' } | null>(null)
   async function onPhoto(blob: Blob, kind: 'challan' | 'truck') {
     setCamera(null)
     const pid = await uploadPhoto(blob, kind)
-    setBubbles((bs) => [...bs, { id: ids.current++, role: 'system', text: `${kind === 'truck' ? 'Truck plate' : 'Challan'} photo sent`, live: false }])
-    client.current?.json({ type: 'photo', photo_id: pid, kind })
+    const label = kind === 'truck' ? 'Truck plate' : 'Challan'
+    if (client.current && (status === 'ready' || status === 'reconnecting')) {
+      client.current.json({ type: 'photo', photo_id: pid, kind })
+      setBubbles((bs) => [...bs, { id: ids.current++, role: 'system', text: `${label} photo sent`, live: false }])
+    } else {
+      pendingPhoto.current = { pid, kind }
+      setBubbles((bs) => [...bs, { id: ids.current++, role: 'system', text: `${label} photo ready. Munshi will read it when you start.`, live: false }])
+    }
   }
 
   const live = status === 'ready' || status === 'reconnecting'
@@ -245,21 +255,41 @@ export default function Site() {
   const sorted = [...lats].sort((a, b) => a - b)
   const p50 = sorted.length ? sorted[Math.floor((sorted.length - 1) / 2)] : null
 
-  const statusWord = status === 'ready' ? 'Live' : status === 'connecting' ? 'Connecting' : status === 'reconnecting' ? 'Reconnecting' : status === 'error' ? 'Problem' : 'Not started'
-  const statusDot = status === 'ready' ? 'bg-signal blink' : status === 'connecting' || status === 'reconnecting' ? 'bg-amber blink' : status === 'error' ? 'bg-negative' : 'bg-steel'
+  const statusWord = paused && live ? 'Paused' : status === 'ready' ? 'Live' : status === 'connecting' ? 'Connecting' : status === 'reconnecting' ? 'Reconnecting' : status === 'error' ? 'Problem' : 'Not started'
+  const statusDot = paused && live ? 'bg-steel' : status === 'ready' ? 'bg-signal blink' : status === 'connecting' || status === 'reconnecting' ? 'bg-amber blink' : status === 'error' ? 'bg-negative' : 'bg-steel'
   const latTone = latency == null ? 'text-muted' : latency < 1000 ? 'text-positive' : latency <= 1500 ? 'text-warning' : 'text-negative'
-  const micLabel = status === 'connecting' ? 'Connecting…' : live ? (ptt ? 'Hold to talk' : 'Listening · tap to end') : 'Start'
+  const micLabel = status === 'connecting' ? 'Connecting…' : live ? (paused ? 'Paused · not listening' : ptt ? 'Hold Space to talk' : 'Listening') : 'Start'
   const siteName = siteInfo?.name ?? (site === 'MAA-C' ? 'Tower C · Chennai' : 'Tower B · Pune')
 
   // desktop side panel: what is due today and the latest receipts, refreshed when an entry changes
   const [siteState, setSiteState] = useState<any>(null)
   useEffect(() => { api(`/api/console/state?site=${site}`).then(setSiteState).catch(() => {}) }, [site, card?.kind, card?.approval])
 
+  // Listening pauses when the supervisor leaves this tab or window (or presses Pause / M), so nothing said
+  // elsewhere becomes an entry. It resumes on return, unless it was paused by hand.
+  const setMute = (why: null | 'away' | 'manual') => {
+    setPaused(why)
+    if (client.current) {
+      client.current.muted = why != null
+      if (why != null && ptt) client.current.pttUp()
+    }
+  }
+  useEffect(() => {
+    if (!live) { if (paused) setPaused(null); return }
+    const away = () => { if (paused !== 'manual') setMute('away') }
+    const back = () => { if (document.visibilityState === 'visible' && document.hasFocus() && paused === 'away') setMute(null) }
+    const vis = () => (document.visibilityState === 'hidden' ? away() : back())
+    window.addEventListener('blur', away); window.addEventListener('focus', back); document.addEventListener('visibilitychange', vis)
+    return () => { window.removeEventListener('blur', away); window.removeEventListener('focus', back); document.removeEventListener('visibilitychange', vis) }
+  })
+
   // desktop: Space starts, ends, or (hold-to-talk) holds the mic
   useEffect(() => {
     const typingIn = (e: KeyboardEvent) => e.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)
     const down = (e: KeyboardEvent) => {
       if (e.code === 'Escape' && live && !typingIn(e)) { e.preventDefault(); stop(); return }
+      if (e.code === 'KeyM' && live && !typingIn(e) && !ptt) { e.preventDefault(); setMute(paused ? null : 'manual'); return }
+      if (e.code === 'Space' && paused && !typingIn(e)) { e.preventDefault(); return }
       if (e.code !== 'Space' || typingIn(e) || e.repeat) return
       e.preventDefault()
       if (!live) start(true); else if (ptt) client.current?.pttDown(); else stop()
@@ -275,8 +305,11 @@ export default function Site() {
   const [fileKind, setFileKind] = useState<'challan' | 'truck'>('challan')
   const pickPhoto = (kind: 'challan' | 'truck') => { if (touch) { setCamera(kind); return } setFileKind(kind); filePick.current?.click() }
 
-  const notices = (status === 'reconnecting' || !online || queued > 0 || notice || (loud && status === 'ready')) && (
+  const notices = ((paused && live) || status === 'reconnecting' || !online || queued > 0 || notice || (loud && status === 'ready')) && (
     <div className="space-y-2">
+      {paused && live && <Notice tone="neutral" icon="mic"
+        action={<button className="text-[13px] font-semibold underline" onClick={() => setMute(null)}>Resume</button>}>
+        {paused === 'away' ? 'Paused while you were away. Munshi is not listening.' : 'Paused. Munshi is not listening.'}</Notice>}
       {status === 'reconnecting' && <Notice tone="warning" icon="refresh"
         action={online && !forceOffline ? <button onClick={() => setForceOffline(true)} className="text-[13px] font-semibold underline">Record offline</button> : undefined}>
         Reconnecting…</Notice>}
@@ -305,7 +338,9 @@ export default function Site() {
           </div>
         </div>
       )}
-      {card && <ReadbackCard card={card} onConfirm={(id) => client.current?.json({ type: 'confirm_tap', draft_id: id })}
+      {card && <ReadbackCard card={card} awaiting={live && !!card.draft_id && !card.posted && awaitIds.length > 0}
+        onConfirm={(id) => { client.current?.json({ type: 'confirm_tap', draft_ids: awaitIds.length ? awaitIds : [id] }); setAwaitIds([]) }}
+        onReject={() => { client.current?.json({ type: 'reject_tap' }); setAwaitIds([]) }}
         onUndo={() => client.current?.sendText('Last entry undo karo')} onClose={() => setCard(null)} />}
     </>
   )
@@ -326,7 +361,7 @@ export default function Site() {
   const micButton = (big: boolean) => (
     <button
       aria-label={micLabel}
-      className={`grid place-items-center rounded-full text-white transition ${big ? 'h-[104px] w-[104px]' : 'h-[84px] w-[84px]'} ${live ? 'bg-signal mic-live' : 'bg-ink hover:bg-ink-2'} ${agentPlaying ? 'ring-4 ring-steel/40' : ''}`}
+      className={`grid place-items-center rounded-full text-white transition ${big ? 'h-[104px] w-[104px]' : 'h-[84px] w-[84px]'} ${live ? (paused ? 'bg-steel' : 'bg-signal mic-live') : 'bg-ink hover:bg-ink-2'} ${agentPlaying ? 'ring-4 ring-steel/40' : ''}`}
       onClick={() => (!live ? start(true) : !ptt ? stop() : undefined)}
       onPointerDown={() => live && ptt && client.current?.pttDown()}
       onPointerUp={() => live && ptt && client.current?.pttUp()}
@@ -455,11 +490,12 @@ export default function Site() {
               {micButton(true)}
               <div className="min-w-0 flex-1">
                 <div className="text-[17px] font-semibold">{micLabel}</div>
-                <div className="text-[13px] text-muted">{live ? (ptt ? 'Hold Space while you speak · Esc to end' : 'Space or Esc to end') : 'or press Space'}</div>
+                <div className="text-[13px] text-muted">{live ? (ptt ? 'Only hears you while Space is held · Esc ends' : 'M pauses · Esc ends') : 'or press Space'}</div>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Button size="sm" icon="keyboard" onClick={() => setTyping((v) => !v)} className={typing ? 'border-ink' : ''}>Type</Button>
-                  <Button size="sm" icon="file" disabled={!live} onClick={() => pickPhoto('challan')}>Upload challan</Button>
-                  <Button size="sm" icon="truck" disabled={!live} onClick={() => pickPhoto('truck')}>Truck photo</Button>
+                  <Button size="sm" icon="file" onClick={() => pickPhoto('challan')}>Upload challan</Button>
+                  <Button size="sm" icon="truck" onClick={() => pickPhoto('truck')}>Truck photo</Button>
+                  {live && !ptt && <Button size="sm" icon={paused ? 'mic' : 'stop'} onClick={() => setMute(paused ? null : 'manual')}>{paused ? 'Resume' : 'Pause'}</Button>}
                   {live && <Button size="sm" variant="danger" icon="stop" onClick={() => stop()}>End</Button>}
                 </div>
               </div>
@@ -479,23 +515,17 @@ export default function Site() {
             {micButton(false)}
             <span className="mt-1.5 text-[13px] font-semibold">{micLabel}</span>
           </div>
-          <button disabled={!live} className="press flex flex-col items-center gap-1 rounded-[3px] py-2 text-[13px] font-medium text-ink-2 hover:bg-raised disabled:text-steel disabled:hover:bg-transparent" onClick={() => setCamera('challan')}>
+          <button className="press flex flex-col items-center gap-1 rounded-[3px] py-2 text-[13px] font-medium text-ink-2 hover:bg-raised" onClick={() => pickPhoto('challan')}>
             <Icon name="camera" size={24} />Challan
           </button>
         </div>
         <div className="mt-2 flex items-center justify-between border-t border-rule pt-2 text-[13px]">
           {live && ptt ? <button className="press flex items-center gap-1.5 rounded-[3px] px-2 py-1 font-semibold text-negative hover:bg-raised" onClick={() => stop()}><Icon name="stop" size={16} />End session</button> : pttSwitch}
-          <button disabled={!live} className="press flex items-center gap-1.5 rounded-[3px] px-2 py-1 font-medium text-ink-2 hover:bg-raised disabled:text-steel" onClick={() => setCamera('truck')}>
+          <button className="press flex items-center gap-1.5 rounded-[3px] px-2 py-1 font-medium text-ink-2 hover:bg-raised" onClick={() => pickPhoto('truck')}>
             <Icon name="truck" size={16} />Truck plate
           </button>
         </div>
       </footer>
-      {live && awaitIds.length > 0 && !camera && (
-        <ConfirmOverlay lang={siteInfo?.language ?? (site === 'MAA-C' ? 'ta' : 'hi')} count={awaitIds.length}
-          summary={card?.readback?.vendor ? `${card.readback.vendor} · ${(card.readback.lines ?? [card.readback]).map((l: any) => `${l.qty} ${l.uom}`).join(' + ')} · challan ${card.readback.challan_no ?? ''}` : card?.readback?.total != null ? `${card.readback.total} present` : card?.readback?.amount != null ? `₹${card.readback.amount}` : card?.readback?.to ? `${card.readback.qty} ${card.readback.uom} ${card.readback.item} → ${card.readback.to}` : ''}
-          onYes={() => { client.current?.json({ type: 'confirm_tap', draft_ids: awaitIds }); setAwaitIds([]) }}
-          onNo={() => { client.current?.json({ type: 'reject_tap' }); setAwaitIds([]) }} />
-      )}
       {camera && <CameraOverlay kind={camera} auto={touch} onCapture={onPhoto} onClose={() => setCamera(null)} />}
       <input ref={filePick} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onPhoto(f, fileKind) }} />
     </div>

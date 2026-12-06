@@ -35,6 +35,18 @@ SCENARIOS: dict[str, dict[str, Any]] = {
         "Inniki 23 workers vandhaanga, 4 mason, Murugan leave.",
         "Seri, podu.",
     ], "expect_tools": ["mark_attendance", "commit_entry"], "expect_posted": True},
+    "story": {"site": "PNQ-B", "photo": "../eval/challans/challan_ambuja_4417_phone.jpg", "turns": [
+        "Ambuja ka truck aaya hai. Challan pe 400 bag likha hai, lekin humne gine, sirf 380 bag utre.",
+        "Ruko ruko. 10 bag phate hue hain, woh wapas jayenge. 370 bag hi lenge.",
+        "Haan, 370.",
+        "Haan.",
+        "Tata se 3000 kilo 12 mm sariya aaya, challan 3 0 1 7.",
+        "Haan.",
+        "Last entry undo karo.",
+        "Ambuja ka ek aur truck aaya, 400 bag, challan 4 4 1 7.",
+        "Aaj 23 log aaye, 4 mistri, Sunil chhutti pe hai.",
+        "Haan.",
+    ], "expect_tools": ["match_delivery", "commit_entry"], "expect_posted": True},
     "photo": {"site": "PNQ-B", "photo": "../eval/challans/challan_ambuja_4417_phone.jpg", "turns": [
         "Ambuja ka truck aaya, 380 bag cement, challan 4 4 1 7. Photo bhej di.",
         "haan, karo.",
@@ -65,6 +77,9 @@ SCENARIOS: dict[str, dict[str, Any]] = {
 }
 
 
+BEARER = [""]  # the last login's bearer token, for REST calls such as photo upload
+
+
 def login(ws_url: str, email: str, password: str = "") -> str:
     import urllib.request
 
@@ -76,6 +91,7 @@ def login(ws_url: str, email: str, password: str = "") -> str:
     req = urllib.request.Request(f"{base}/api/auth/login", data=json.dumps({"email": email, "password": password}).encode(),
                                  headers={"Content-Type": "application/json"})
     tok = str(json.loads(urllib.request.urlopen(req).read())["token"])
+    BEARER[0] = tok
     # exchange the bearer token for a single-use /ws/live ticket
     req = urllib.request.Request(f"{base}/api/ws-ticket", data=b'{"purpose":"live"}',
                                  headers={"Content-Type": "application/json", "Authorization": f"Bearer {tok}"})
@@ -105,7 +121,8 @@ async def run(url: str, name: str) -> bool:
                     f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"c.jpg\"\r\n"
                     f"Content-Type: image/jpeg\r\n\r\n").encode() + data + f"\r\n--{boundary}--\r\n".encode()
             req = urllib.request.Request(f"{base}/api/photos", data=body,
-                                         headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+                                         headers={"Content-Type": f"multipart/form-data; boundary={boundary}",
+                                                  "Authorization": f"Bearer {BEARER[0]}"})
             pid = json.loads(urllib.request.urlopen(req).read())["photo_id"]
             await ws.send(json.dumps({"type": "photo", "photo_id": pid, "kind": "challan"}))
             print(f"  📷 uploaded {pid}")

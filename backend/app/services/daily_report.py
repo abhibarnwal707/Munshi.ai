@@ -134,10 +134,10 @@ PROMPT = (
 
 
 async def _prose(f: dict[str, Any], lang: str) -> Prose:
-    from app.services.vision import _cfg, _client
+    from app.services.vision import _cfg, generate
 
     s = get_settings()
-    resp = await _client().aio.models.generate_content(
+    resp = await generate(
         model=s.text_model, contents=[PROMPT.format(lang=LANG_NAME.get(lang, "Hindi"),
                                                     facts=json.dumps(f, ensure_ascii=False, default=str))],
         config=_cfg(Prose))

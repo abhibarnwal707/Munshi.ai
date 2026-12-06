@@ -90,7 +90,7 @@ export class LiveClient {
     } else this.speechFrames = 0
     this.h.onLevel?.(rms, speaking)
     if (this.ws?.readyState === WebSocket.OPEN && !this.muted && !this.opts.ptt) this.ws.send(pcm)
-    if (this.opts.ptt && this.pttHeld && this.ws?.readyState === WebSocket.OPEN) this.ws.send(pcm)
+    if (this.opts.ptt && this.pttHeld && !this.muted && this.ws?.readyState === WebSocket.OPEN) this.ws.send(pcm)
   }
 
   private pttHeld = false
