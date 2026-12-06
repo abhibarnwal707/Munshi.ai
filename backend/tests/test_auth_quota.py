@@ -1,6 +1,4 @@
 import time
-from collections.abc import AsyncIterator
-from pathlib import Path
 
 import httpx
 import pytest
@@ -54,20 +52,6 @@ def test_relevance(text: str, ok: bool) -> None:
 
 
 # ---------------------------------------------------------------- API + quotas (SQLite)
-
-
-@pytest.fixture
-async def client(tmp_path: Path) -> AsyncIterator[httpx.AsyncClient]:
-    from app.db.seed import seed
-    from app.main import app
-
-    base.init_engine(f"sqlite+aiosqlite:///{tmp_path / 'api.db'}")
-    await base.create_all()
-    async with base.session_factory()() as db:
-        await seed(db)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
-        yield c
-    await base.engine().dispose()
 
 
 async def _signup(c: httpx.AsyncClient, email: str, role: str = "supervisor", code: str | None = None) -> httpx.Response:

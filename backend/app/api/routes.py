@@ -15,6 +15,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import desc, func, select
 
+from app.access import event_visible, resolve_site, scope_for
 from app.auth import (
     ROLES,
     allow_signup,
@@ -184,13 +185,13 @@ async def ask_munshi(body: Ask, user: User = Depends(require_role("pm"))) -> dic
 
 @router.get("/users")
 async def users(role: str | None = None, site: str | None = None,
-                _: User = Depends(current_user)) -> list[dict[str, Any]]:
+                me: User = Depends(current_user)) -> list[dict[str, Any]]:
+    st = await resolve_site(me, site)  # own site only (403 for others)
     async with session_factory()() as db:
-        q = select(User, Site).join(Site, User.site_id == Site.id, isouter=True).where(User.active.is_(True))
+        q = select(User, Site).join(Site, User.site_id == Site.id, isouter=True).where(User.active.is_(True),
+                                                                                      Site.id == st.id)
         if role:
             q = q.where(User.role == role)
-        if site:
-            q = q.where(Site.code == site)
         return [{"id": u.id, "name": u.name, "role": u.role, "site": s.code if s else None}
                 for u, s in (await db.execute(q.order_by(User.name))).all()]
 
@@ -204,17 +205,26 @@ async def upload_photo(file: UploadFile = File(...), kind: str = Form("challan")
     data = await file.read()
     if len(data) > 12 * 1024 * 1024:
         raise HTTPException(413, "photo too large")
-    pid = await photos.save_photo(data, file.content_type or "image/jpeg")
+    try:
+        pid = await photos.save_photo(data, file.content_type or "", site_id=user.site_id, uploaded_by_id=user.id,
+                                      kind="truck" if kind == "truck" else "challan")
+    except photos.BadImage as e:
+        raise HTTPException(415, str(e)) from e
     return {"photo_id": pid, "kind": kind}
 
 
 @router.get("/photos/{pid}")
-async def get_photo(pid: str, _: User = Depends(current_user)) -> Response:
+async def get_photo(pid: str, me: User = Depends(current_user)) -> Response:
+    meta = await photos.photo_meta(pid)
+    if meta is None:
+        raise HTTPException(404)
+    if not (await scope_for(me)).has_site_id(meta.site_id):
+        raise HTTPException(403, "you don't have access to this photo")
     try:
         data, mime = await photos.load_photo(pid)
     except FileNotFoundError as e:
         raise HTTPException(404) from e
-    return Response(data, media_type=mime, headers={"Cache-Control": "max-age=3600"})
+    return Response(data, media_type=mime, headers={"Cache-Control": "private, max-age=3600"})
 
 
 async def _grn_card(db: Any, g: GRN, vendors: dict[int, Vendor]) -> dict[str, Any]:
@@ -237,7 +247,8 @@ async def _grn_card(db: Any, g: GRN, vendors: dict[int, Vendor]) -> dict[str, An
 
 @router.get("/approvals")
 async def list_approvals(site: str | None = None, status: str = "all", limit: int = 40,
-                         _: User = Depends(current_user)) -> list[dict[str, Any]]:
+                         me: User = Depends(current_user)) -> list[dict[str, Any]]:
+    st = await resolve_site(me, site)
     async with session_factory()() as db:
         vendors = {v.id: v for v in (await db.execute(select(Vendor))).scalars()}
         sites_ = {s.id: s for s in (await db.execute(select(Site))).scalars()}
@@ -248,8 +259,7 @@ async def list_approvals(site: str | None = None, status: str = "all", limit: in
             q = q.where(Approval.status.in_(["approved", "rejected"]))
         else:
             q = q.where(Approval.status != "void")
-        if site:
-            q = q.where(Approval.site_id == (await ledger.get_site(db, site)).id)
+        q = q.where(Approval.site_id == st.id)
         out = []
         for ap in (await db.execute(q.order_by(desc(Approval.requested_at)).limit(limit))).scalars():
             g = await db.get(GRN, ap.grn_id)
@@ -270,9 +280,15 @@ class Decision(BaseModel):
 
 
 @router.post("/approvals/{approval_id}")
-async def decide(approval_id: int, body: Decision, pm: User = Depends(require_role("pm"))) -> dict[str, Any]:
+async def decide(approval_id: int, body: Decision, pm: User = Depends(require_role("pm", "admin"))) -> dict[str, Any]:
     if body.decision not in ("approved", "rejected"):
         raise HTTPException(400, "decision must be approved|rejected")
+    async with session_factory()() as db:
+        ap = await db.get(Approval, approval_id)
+    if ap is None:
+        raise HTTPException(404, "unknown approval")
+    if not (await scope_for(pm)).has_site_id(ap.site_id):
+        raise HTTPException(403, "this approval belongs to another site")
     # the decider is the logged-in PM, never a name sent by the client
     r = await approvals.decide(approval_id, body.decision, pm.name, body.note, by_id=pm.id)
     if not r.get("ok"):
@@ -281,11 +297,10 @@ async def decide(approval_id: int, body: Decision, pm: User = Depends(require_ro
 
 
 @router.get("/audit")
-async def audit_feed(site: str | None = None, limit: int = 50, _: User = Depends(current_user)) -> list[dict[str, Any]]:
+async def audit_feed(site: str | None = None, limit: int = 50, me: User = Depends(current_user)) -> list[dict[str, Any]]:
+    st = await resolve_site(me, site)
     async with session_factory()() as db:
-        q = select(AuditEvent)
-        if site:
-            q = q.where(AuditEvent.site_id == (await ledger.get_site(db, site)).id)
+        q = select(AuditEvent).where(AuditEvent.site_id == st.id)
         rows = (await db.execute(q.order_by(desc(AuditEvent.created_at), desc(AuditEvent.id)).limit(limit))).scalars()
         return [{"id": a.id, "at": _iso(a.created_at), "actor": a.actor, "action": a.action, "summary": a.summary}
                 for a in rows]
@@ -299,9 +314,9 @@ def _pct(vals: list[float], p: float) -> float | None:
 
 
 @router.get("/console/state")
-async def console_state(site: str = "PNQ-B", _: User = Depends(current_user)) -> dict[str, Any]:
+async def console_state(site: str | None = None, me: User = Depends(current_user)) -> dict[str, Any]:
+    st = await resolve_site(me, site)
     async with session_factory()() as db:
-        st = await ledger.get_site(db, site)
         vendors = {v.id: v for v in (await db.execute(select(Vendor))).scalars()}
         items = {i.id: i for i in (await db.execute(select(Item))).scalars()}
         grns = list((await db.execute(select(GRN).where(GRN.site_id == st.id, GRN.status.in_(["posted", "reversed"]))
@@ -329,8 +344,9 @@ async def console_state(site: str = "PNQ-B", _: User = Depends(current_user)) ->
         saved = sum((Decimal(a.value_at_risk_inr) for a in caught if a.status in ("approved", "rejected")), Decimal(0))
         lines_today = (await db.execute(select(func.count(GRNLine.id)).join(GRN).where(
             GRN.site_id == st.id, GRN.session_id != "seed", GRN.status == "posted"))).scalar_one()
-    lat = [e["latency_ms"] for e in bus.history if e["kind"] == "latency" and e.get("latency_ms")]
-    commits = [e for e in bus.history if e["kind"] == "commit"]
+    lat = [e["latency_ms"] for e in bus.history if e["kind"] == "latency" and e.get("latency_ms")
+           and e.get("site") == st.code]
+    commits = [e for e in bus.history if e["kind"] == "commit" and e.get("site") == st.code]
     return {
         "site": {"code": st.code, "name": st.name, "city": st.city},
         "grns": cards, "deliveries": cards, "stock": stock, "today": summary, "plan": plan,
@@ -350,20 +366,23 @@ async def console_state(site: str = "PNQ-B", _: User = Depends(current_user)) ->
 
 @router.get("/events")
 async def events(request: Request, replay: int = 200, token: str | None = None) -> StreamingResponse:
-    if await user_from_token(token or request.headers.get("authorization", "")[7:]) is None:
+    me = await user_from_token(token or request.headers.get("authorization", "")[7:])
+    if me is None:
         raise HTTPException(401, "login required")
+    sc = await scope_for(me)
     q = bus.subscribe()
 
     async def gen() -> AsyncIterator[str]:
         try:
-            for e in list(bus.history)[-replay:]:
+            for e in [x for x in list(bus.history) if event_visible(x, sc)][-replay:]:
                 yield f"data: {json.dumps(e, ensure_ascii=False, default=str)}\n\n"
             while True:
                 if await request.is_disconnected():
                     break
                 try:
                     e = await asyncio.wait_for(q.get(), timeout=15)
-                    yield f"data: {json.dumps(e, ensure_ascii=False, default=str)}\n\n"
+                    if event_visible(e, sc):  # only this caller's site(s)
+                        yield f"data: {json.dumps(e, ensure_ascii=False, default=str)}\n\n"
                 except TimeoutError:
                     yield ": keepalive\n\n"
         finally:

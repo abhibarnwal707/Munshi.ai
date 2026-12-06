@@ -157,7 +157,7 @@ def build_tools(st: SessionState) -> list[FunctionTool]:
         """Read the delivery challan photo the supervisor just sent (vendor, challan number, truck number, items,
         quantities, rates). Call this right after a photo is uploaded, before match_delivery. Leave photo_id empty to
         use the latest photo."""
-        pid = photo_id or (st.photos[-1] if st.photos else "")
+        pid = photo_id if photo_id in st.photos else (st.photos[-1] if st.photos else "")
         if not pid:
             return {"ok": False, "code": "no_photo", "message_hi": "Pehle challan ki photo bhejiye.",
                     "message_ta": "Challan photo anuppunga.", "message_en": "Please send the challan photo first."}
@@ -177,7 +177,7 @@ def build_tools(st: SessionState) -> list[FunctionTool]:
     @logged(st)
     async def read_truck_plate(photo_id: str = "") -> dict[str, Any]:
         """Read the truck's number plate from a photo of the truck, to cross-check with the challan."""
-        pid = photo_id or (st.photos[-1] if st.photos else "")
+        pid = photo_id if photo_id in st.photos else (st.photos[-1] if st.photos else "")
         if not pid:
             return {"ok": False, "code": "no_photo"}
         task = st.vision_tasks.pop(pid, None)
@@ -264,11 +264,12 @@ def build_tools(st: SessionState) -> list[FunctionTool]:
 
                 from app.domain.models import GRN
 
-                d = (await db.execute(select(GRN).where(GRN.grn_no == grn_no))).scalar_one_or_none()
+                d = (await db.execute(select(GRN).where(GRN.grn_no == grn_no, GRN.site_id == st.site_id))
+                     ).scalar_one_or_none()  # only this site's GRNs
                 did = d.id if d else None
             if not did:
                 return {"ok": False, "code": "nothing_pending"}
-            return await ledger.check_approval(db, grn_id=did)
+            return await ledger.check_approval(db, grn_id=did, site_id=st.site_id)
 
     @logged(st)
     async def mark_attendance(total: int, masons: int = 0, mistri: int = 0, helpers: int = 0,

@@ -46,9 +46,14 @@ async def decide(approval_id: int, decision: str, by: str, note: str | None, by_
     if not r.get("ok"):
         return r
     delivery_id = r["grn_id"]
-    bus.publish("human_decision", delivery_id=delivery_id, grn_id=delivery_id, grn_no=r["grn_no"], decision=decision,
-                by=by, note=note)
-    bus.publish("ledger_changed")
+    from app.domain.models import Site
+
+    async with session_factory()() as db:
+        site = await db.get(Site, r["site_id"])
+    code = site.code if site else None
+    bus.publish("human_decision", site=code, delivery_id=delivery_id, grn_id=delivery_id, grn_no=r["grn_no"],
+                decision=decision, by=by, note=note)
+    bus.publish("ledger_changed", site=code)
     await asyncio.to_thread(_publish_pubsub, {"kind": "approval_decided", **r})
     for st in SESSIONS.values():
         if delivery_id in st.pending_approvals:

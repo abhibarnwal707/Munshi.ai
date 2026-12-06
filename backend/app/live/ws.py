@@ -147,11 +147,16 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
                 bus.publish("user_turn", session_id=sid, site=st.site_code, text=m["text"], via="text")
             elif kind == "photo":
                 guard["last_activity"] = time.time()
+                from app.services import photos as photo_store
+                from app.services import vision
+
+                meta = await photo_store.photo_meta(str(m.get("photo_id", "")))
+                if meta is None or meta.site_id != st.site_id or meta.uploaded_by_id != who.id:
+                    await send_json({"type": "error", "code": "photo_denied", "message": "Photo not found."})
+                    continue  # only photos this user uploaded for this site
                 await quota.record(who.id, photos=1)
                 st.photos.append(m["photo_id"])
                 what = m.get("kind", "challan")
-                from app.services import photos as photo_store
-                from app.services import vision
 
                 async def _prefetch(pid: str, kind: str) -> dict[str, Any]:
                     img, mime = await photo_store.load_photo(pid)
@@ -192,7 +197,7 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
                                         run_config=run_config(ptt)):
             if ev.error_code:
                 await send_json({"type": "error", "code": ev.error_code, "message": ev.error_message})
-                bus.publish("error", session_id=sid, code=ev.error_code, message=ev.error_message)
+                bus.publish("error", session_id=sid, site=st.site_code, code=ev.error_code, message=ev.error_message)
             if ev.input_transcription and ev.input_transcription.text:
                 t = ev.input_transcription.text
                 final = not ev.partial

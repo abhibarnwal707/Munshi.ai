@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { api, fmtMs, useEvents, type BusEvent } from '../lib/api'
+import { getSession } from '../lib/auth'
 import { SiteNoise, startMeter } from '../lib/noise'
 
 type State = Record<string, any>
@@ -169,7 +170,9 @@ function StatusChip({ g }: { g: any }) {
 // ------------------------------------------------------------------ page
 export default function Console() {
   const [params, setParams] = useSearchParams()
-  const site = params.get('site') ?? 'PNQ-B'
+  const me = getSession()?.user
+  const isAdmin = (me?.role as string) === 'admin'
+  const site = (isAdmin && params.get('site')) || me?.site || 'PNQ-B'
   const [state, setState] = useState<State | null>(null)
   const [audit, setAudit] = useState<any[]>([])
   const [events, setEvents] = useState<BusEvent[]>([])
@@ -223,11 +226,11 @@ export default function Console() {
     <div className="flex min-h-full flex-col bg-paper">
       <header className="flex items-center gap-4 bg-ink px-6 py-3 text-white">
         <div className="text-[11px] font-semibold uppercase leading-tight tracking-[0.18em] text-saffron">AI Munshi<br /><span className="text-white/60">Ops Console</span></div>
-        <div className="flex rounded-xl bg-white/10 p-1">
+        {isAdmin ? <div className="flex rounded-xl bg-white/10 p-1">
           {[['PNQ-B', 'Pune · Tower B'], ['MAA-C', 'Chennai · Tower C']].map(([code, label]) => (
             <button key={code} onClick={() => setParams({ site: code })} className={`rounded-lg px-4 py-1.5 text-sm font-semibold ${site === code ? 'bg-white text-ink' : 'text-white/70'}`}>{label}</button>
           ))}
-        </div>
+        </div> : <div className="rounded-xl bg-white/10 px-4 py-1.5 text-sm font-semibold">{site === 'MAA-C' ? 'Chennai · Tower C' : 'Pune · Tower B'}</div>}
         <div className="ml-auto flex items-center gap-3 text-sm">
           <span className={`flex items-center gap-2 rounded-full px-3 py-1 ${live ? 'bg-ok/20 text-emerald-200' : 'bg-bad/30'}`}><span className={`h-2 w-2 rounded-full ${live ? 'animate-pulse bg-emerald-300' : 'bg-red-300'}`} />{live ? 'live' : 'offline'}</span>
           <button onClick={() => setDrawer(true)} className="rounded-full bg-saffron px-4 py-1.5 font-semibold">🎛 Demo tools{noiseOn ? ' · noise on' : ''}</button>

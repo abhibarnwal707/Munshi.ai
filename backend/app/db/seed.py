@@ -140,9 +140,9 @@ async def seed(db: AsyncSession) -> None:
     sites = {code: Site(code=code, **kw) for code, kw in SITES.items()}
     db.add_all(sites.values())
     await db.flush()
-    from app.auth import hash_password
-
     import secrets
+
+    from app.auth import hash_password
 
     # demo-account password comes from config (Secret Manager on Cloud Run); never from the repo
     demo_hash = hash_password(get_settings().demo_password or secrets.token_urlsafe(16))

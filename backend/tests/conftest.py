@@ -7,3 +7,28 @@ os.environ["PM_SIGNUP_CODE"] = "test-pm-code"
 from app.config import get_settings  # noqa: E402
 
 get_settings.cache_clear()
+
+
+from collections.abc import AsyncIterator  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+import httpx  # noqa: E402
+import pytest  # noqa: E402
+
+from app.db import base  # noqa: E402
+
+
+@pytest.fixture
+async def client(tmp_path: Path) -> AsyncIterator[httpx.AsyncClient]:
+    from app.db.seed import seed
+    from app.main import app
+
+    base.init_engine(f"sqlite+aiosqlite:///{tmp_path / 'api.db'}")
+    await base.create_all()
+    async with base.session_factory()() as db:
+        await seed(db)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        yield c
+    await base.engine().dispose()
+
+

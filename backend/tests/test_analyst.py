@@ -20,7 +20,7 @@ def test_allowed(sql: str) -> None:
     (f"SELECT 1; DROP TABLE `{P}.munshi.grns`", "one statement"),
     (f"SELECT * FROM `{P}.munshi_raw.events`", "munshi_raw"),
     (f"SELECT * FROM `{P}.munshi_bench.ledger_part`", "munshi_bench"),
-    (f"SELECT * FROM `other-project.munshi.grns`", "only the munshi dataset"),
+    ("SELECT * FROM `other-project.munshi.grns`", "only the munshi dataset"),
     (f"SELECT * FROM `{P}.munshi.INFORMATION_SCHEMA.TABLES`", "information_schema"),
     (f"WITH a AS (SELECT 1) INSERT INTO `{P}.munshi.grns` SELECT * FROM a", "write"),
 ])

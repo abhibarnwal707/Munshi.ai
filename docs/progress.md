@@ -62,3 +62,15 @@ Evidence log per block of `plan.md` §6.
 - **4. Ask Munshi:** 40/40 golden set (`docs/analyst-eval.md`); voice delegation scenario passes ("Main check kar raha hoon…" → answer spoken: Ambuja, 90 bags short across 4 deliveries); 36 guardrail/API tests.
 - **6. Real-user pilot:** tooling ready (`eval/import_real.py`, `eval/testset/real_prompts.jsonl`, `--cases` in the runner, `docs/field-feedback.md`); plumbing verified with a TTS stand-in (deleted, not reported). **Real recordings still needed.**
 - **Deferred:** 2. AlloyDB (cost + DMS; awaiting approval), 5. PySpark on Managed Spark.
+
+---
+
+## Next phase (NEXT_PHASE.md), started 2026-12-06
+
+### Phase 0 plan: security and data safety
+- **0.1 Site scoping:** `app/access.py` (`allowed_site_ids`, `admin` role, not self-signup); every SSE event carries `site` and is filtered per caller (replay too); `/api/approvals|audit|console/state|users` restricted to allowed sites (403 otherwise); deciding needs `approval.site_id` in the PM's sites; photos move to a DB table (`site_id`, `uploaded_by`, sha256, 16-byte ids) with access checks; the `check_approval(grn_no)` tool is restricted to the session's site. Tests: `tests/test_access.py`.
+- **0.2 Destructive paths:** reset only with `DEMO_MODE=true` + admin/PM-of-site + a non-default `DEMO_PIN`; no automatic `drop_all` outside demo mode; Alembic baseline + `alembic upgrade head` in the entrypoint; crash on Cloud Run with the dev `AUTH_SECRET`.
+- **0.3 Auth:** single-use 30 s WS/SSE tickets; login rate limit per IP + email; supervisor signup by site invite code (self-signup only in demo mode); security headers; photo magic-byte check + EXIF strip.
+- **0.4 `[SYSTEM EVENT]` injection:** strip look-alikes from user text; per-session nonce marker; test that a typed fake event can't pass the commit guard.
+- **0.5 CI:** GitHub Actions: ruff, mypy, pytest, frontend build/lint, gitleaks, pip-audit / npm audit.
+- The live service is paused; nothing is changed on it without asking.

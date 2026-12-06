@@ -722,14 +722,14 @@ async def decide_approval(db: AsyncSession, *, grn_id: int | None = None, approv
                 + (" · vendor payment on hold" if decision == "rejected" else ""), grn_no=g.grn_no)
     await db.commit()
     return {"ok": True, "approval_id": ap.id, "grn_id": g.id, "delivery_id": g.id, "grn_no": g.grn_no,
-            "decision": decision, "by": by, "note": note, "payment_hold": g.payment_hold}
+            "decision": decision, "by": by, "note": note, "payment_hold": g.payment_hold, "site_id": g.site_id}
 
 
 async def check_approval(db: AsyncSession, *, grn_id: int | None = None,
-                         delivery_id: int | None = None) -> dict[str, Any]:
+                         delivery_id: int | None = None, site_id: int | None = None) -> dict[str, Any]:
     gid = grn_id or delivery_id
     g = await db.get(GRN, gid) if gid else None
-    if g is None:
+    if g is None or (site_id is not None and g.site_id != site_id):
         return {"ok": False, "code": "not_found"}
     aps = list((await db.execute(select(Approval).where(Approval.grn_id == g.id).order_by(Approval.id))).scalars())
     return {"ok": True, "grn_no": g.grn_no, "approval_status": g.approval_status, "payment_hold": g.payment_hold,
