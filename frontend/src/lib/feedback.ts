@@ -12,13 +12,15 @@ function tone(freqs: number[], dur = 0.12, gap = 0.05) {
     t += dur + gap
   }
 }
-export type Outcome = 'posted' | 'pending' | 'blocked' | 'undo' | 'clarify'
+export type Outcome = 'posted' | 'pending' | 'blocked' | 'undo' | 'clarify' | 'your_turn'
 export function feedback(kind: Outcome) {
   const vib: Record<Outcome, number[]> = {
     posted: [80], pending: [80, 80, 80], blocked: [400], undo: [60, 60, 60, 60, 60], clarify: [40, 40],
+    your_turn: [30, 40, 30],
   }
   const tones: Record<Outcome, number[]> = {
     posted: [880, 1320], pending: [880, 1320, 660], blocked: [330, 220], undo: [660, 440], clarify: [990],
+    your_turn: [660, 990],
   }
   navigator.vibrate?.(vib[kind])
   try { tone(tones[kind]) } catch { /* audio blocked */ }

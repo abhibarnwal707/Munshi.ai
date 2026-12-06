@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { CameraOverlay } from '../components/Camera'
+import ConfirmOverlay from '../components/ConfirmOverlay'
 import { ReadbackCard, type Card } from '../components/ReadbackCard'
 import { api, uploadPhoto, fmtMs, latencyTone } from '../lib/api'
 import { getSession, logout } from '../lib/auth'
@@ -40,6 +41,7 @@ export default function Site() {
   const [siteInfo, setSiteInfo] = useState<{ name: string; language: string; supervisor: string } | null>(null)
   const [bubbles, setBubbles] = useState<Bubble[]>([])
   const [card, setCard] = useState<Card | null>(null)
+  const [awaitIds, setAwaitIds] = useState<string[]>([])
   const [tools, setTools] = useState<ToolRow[]>([])
   const [latency, setLatency] = useState<number | null>(null)
   const [lats, setLats] = useState<number[]>([])
@@ -106,7 +108,12 @@ export default function Site() {
         setCard(c)
         break
       }
+      case 'await_confirm':
+        setAwaitIds(m.draft_ids ?? [])
+        if ((m.draft_ids ?? []).length) { feedback('your_turn'); client.current?.boostMic() }
+        break
       case 'posted':
+        setAwaitIds([])
         setBasket([])
         setCard((c) => ({ ...(c ?? { kind: 'delivery', readback: {} }), kind: c?.kind === 'attendance' || c?.kind === 'expense' ? c.kind : 'posted', posted: m, postedAt: Date.now() }))
         prevDraft.current = null
@@ -117,6 +124,7 @@ export default function Site() {
         feedback('undo')
         break
       case 'cleared':
+        setAwaitIds([])
         setCard(null); prevDraft.current = null; setBasket([])
         break
       case 'approval':
@@ -130,6 +138,7 @@ export default function Site() {
         setNotice(m.message)
         break
       case 'ended':
+        setAwaitIds([])
         setNotice(m.message)
         setStatus('idle')
         setBubbles((bs) => [...bs, { id: ids.current++, role: 'system', text: `⛔ ${m.message}`, live: false }])
@@ -279,6 +288,12 @@ export default function Site() {
           <button disabled={!live} className="h-9 rounded-full border border-line px-2 text-xs font-semibold text-muted disabled:opacity-40" onClick={() => setCamera('truck')}>🚚 Truck</button>
         </div>
       </footer>
+      {live && awaitIds.length > 0 && !camera && (
+        <ConfirmOverlay lang={siteInfo?.language ?? (site === 'MAA-C' ? 'ta' : 'hi')} count={awaitIds.length}
+          summary={card?.readback?.vendor ? `${card.readback.vendor} · ${(card.readback.lines ?? [card.readback]).map((l: any) => `${l.qty} ${l.uom}`).join(' + ')} · challan ${card.readback.challan_no ?? ''}` : card?.readback?.total != null ? `${card.readback.total} present` : card?.readback?.amount != null ? `₹${card.readback.amount}` : ''}
+          onYes={() => { client.current?.json({ type: 'confirm_tap', draft_ids: awaitIds }); setAwaitIds([]) }}
+          onNo={() => { client.current?.json({ type: 'reject_tap' }); setAwaitIds([]) }} />
+      )}
       {camera && <CameraOverlay kind={camera} auto={true} onCapture={onPhoto} onClose={() => setCamera(null)} />}
     </div>
   )

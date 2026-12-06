@@ -62,6 +62,9 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     if s.firestore_enabled:
         bus.enable_firestore(s.google_cloud_project)
     yield
+    from app.live.ws import drain
+
+    await drain()  # let live sessions write their final usage rows first
     await base.engine().dispose()
 
 

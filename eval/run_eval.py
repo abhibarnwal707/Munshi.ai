@@ -194,7 +194,9 @@ async def run_job(case: dict[str, Any], snr: float | None, port: int, bank: np.n
         confirm_sent = False
         last_rb: dict[str, Any] | None = None
         rec["repeats"] = 0
+        rec["confirm_repeats"] = 0
         repeats_left = 2
+        confirm_repeats_left = 2  # harness v3: a real supervisor answers "haan ya nahi?" with another "haan"
         for _rnd in range(6):
             got = await say(part, confirm_sent)
             heard_anything = any(e["type"] in ("transcript", "tool") for e in got)
@@ -241,6 +243,10 @@ async def run_job(case: dict[str, Any], snr: float | None, port: int, bank: np.n
                 continue
             # agent spoke without a tool call (asked a question): answer the likely gap
             if part == "confirm":
+                if confirm_repeats_left > 0 and last_rb is not None:  # it didn't catch the yes: say it again
+                    confirm_repeats_left -= 1
+                    rec["confirm_repeats"] += 1
+                    continue
                 break
             rec["clarifications"] += 1
             part = "fix_challan" if part != "fix_challan" else "fix_qty"
@@ -320,7 +326,7 @@ async def main() -> None:
         out.close()
         for p in procs:
             p.terminate()
-    (run_dir / "config.json").write_text(json.dumps({"subset": a.subset, "split": split_name, "snrs": [s if s is not None else "clean" for s in snrs],
+    (run_dir / "config.json").write_text(json.dumps({"subset": a.subset, "split": split_name, "harness": "v3-confirm-repeat", "snrs": [s if s is not None else "clean" for s in snrs],
                                                      "cases": len(cases), "workers": a.workers}, indent=1))
     print(f"done -> {run_dir}")
 

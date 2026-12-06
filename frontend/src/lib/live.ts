@@ -24,6 +24,8 @@ export class LiveClient {
   // client VAD for latency (end of user speech -> first agent audio byte)
   private noiseFloor = 0.01
   captureRate = 0
+  private micGain: GainNode | null = null
+  private boostTimer: ReturnType<typeof setTimeout> | undefined
   private speechFrames = 0
   private lastVoiceAt = 0
   private userSpoke = false
@@ -65,10 +67,11 @@ export class LiveClient {
       src = this.cap.createMediaStreamSource(this.stream)
     }
     this.captureRate = this.cap.sampleRate
+    this.micGain = this.cap.createGain()
     await this.cap.audioWorklet.addModule('/worklets/capture.js')
     const node = new AudioWorkletNode(this.cap, 'capture')
     node.port.onmessage = (e) => this.onFrame(e.data.pcm as ArrayBuffer, e.data.rms as number)
-    src.connect(node)
+    src.connect(this.micGain!).connect(node)
   }
 
   private onFrame(pcm: ArrayBuffer, rms: number) {
@@ -142,6 +145,14 @@ export class LiveClient {
     const base = Math.min(15000, 1000 * 2 ** this.retries)
     this.retries++
     setTimeout(() => !this.closedByUser && this.connect(), base * (0.8 + Math.random() * 0.4))
+  }
+
+  /** Confirmation mode: raise mic gain for a few seconds so a short, tired "haan" isn't lost under the noise floor. */
+  boostMic(factor = 1.6, ms = 6000) {
+    if (!this.micGain || !this.cap) return
+    clearTimeout(this.boostTimer)
+    this.micGain.gain.setTargetAtTime(factor, this.cap.currentTime, 0.02)
+    this.boostTimer = setTimeout(() => this.micGain?.gain.setTargetAtTime(1, this.cap?.currentTime ?? 0, 0.1), ms)
   }
 
   /** Mark "the user just finished typing" for latency in text mode. */

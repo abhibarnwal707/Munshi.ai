@@ -707,6 +707,13 @@ async def _commit_simple(db: AsyncSession, did: int, session_id: str,
     return {"ok": True, "status": "posted", "kind": dr.kind, "id": row.id, **p}
 
 
+async def open_simple_drafts(db: AsyncSession, session_id: str) -> list[str]:
+    """Attendance / petty-cash drafts in this session that are waiting for a yes."""
+    rows = (await db.execute(select(Draft).where(Draft.session_id == session_id, Draft.status == "draft")
+                             .order_by(Draft.id))).scalars()
+    return [f"{'A' if d.kind == 'attendance' else 'E'}-{d.id}" for d in rows]
+
+
 async def discard_draft(db: AsyncSession, *, session_id: str) -> int:
     n = 0
     for g in (await db.execute(select(GRN).where(GRN.session_id == session_id, GRN.status == "draft"))).scalars():

@@ -43,6 +43,19 @@ from app.services import quota
 from app.services.events import bus
 
 log = logging.getLogger("munshi.live")
+HANDLERS: set[asyncio.Task[Any]] = set()  # live socket handlers, so shutdown can let them finish cleanly
+
+
+async def drain(timeout: float = 10) -> None:
+    """Graceful shutdown (Cloud Run SIGTERM, tests): wait for sessions to finish their cleanup DB writes before
+    the engine is disposed underneath them."""
+    pending = {t for t in HANDLERS if not t.done()}
+    if pending:
+        await asyncio.wait(pending, timeout=timeout)
+
+
+REASK = {"hi": "Haan ya nahi?", "ta": "Aamaa illaya?", "en": "Yes or no?"}
+POSTABLE = ("PROCEED", "POST_WITH_APPROVAL")
 
 
 def pcm_rms(chunk: bytes) -> float | None:
@@ -79,6 +92,10 @@ _sessions = InMemorySessionService()
 async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, ptt: bool = False,
                greet: bool = True, ticket: str | None = None) -> None:
     await ws.accept()
+    me = asyncio.current_task()
+    if me is not None:
+        HANDLERS.add(me)
+        me.add_done_callback(HANDLERS.discard)
     s = get_settings()
     redeemed = await redeem_ticket(ticket, "live")
     who, ticket_extra = redeemed if redeemed else (None, {})
@@ -164,6 +181,23 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
             vad["floor"] = vad["floor"] * 0.98 + rms * 0.02
 
     agent_state = {"speaking": False}
+    # confirmation mode: after a read-back, wait for haan/nahi; re-ask in one word if the answer is lost in noise
+    confirm: dict[str, Any] = {"ids": [], "since": None, "reasked": 0}
+    side_tasks: set[asyncio.Task[None]] = set()
+
+    async def after_agent_turn() -> None:
+        async with session_factory()() as db:
+            ids = [d["draft_id"] for d in await ledger.basket(db, sid) if d.get("next_action") in POSTABLE]
+            ids += await ledger.open_simple_drafts(db, sid)
+        if not ids:
+            if confirm["ids"]:
+                confirm.update(ids=[], since=None, reasked=0)
+                await send_json({"type": "await_confirm", "draft_ids": []})
+            return
+        if ids != confirm["ids"]:
+            confirm["reasked"] = 0
+        confirm.update(ids=ids, since=time.time())
+        await send_json({"type": "await_confirm", "draft_ids": ids})
 
     async def upstream() -> None:
         while True:
@@ -181,6 +215,7 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
             if kind == "text":
                 guard["last_activity"] = time.time()
                 m["text"] = neutralize_user_text(str(m.get("text", ""))[:2000])  # defuse fake server markers
+                confirm["since"] = None
                 if not is_on_topic(m["text"], names):
                     guard["off_topic"] += 1
                     await quota.record(who.id, off_topic=1)
@@ -231,6 +266,15 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
                     await after_commit(st, r)
                 st.say_system(f"The supervisor tapped Confirm. commit result: {json.dumps(r, default=str)[:1500]}. "
                               "Tell them the outcome in one short sentence. Do not call commit_entry again.")
+            elif kind == "reject_tap":  # the big NAHI button: discard what was read back and ask what is wrong
+                async with session_factory()() as db:
+                    n = await ledger.discard_draft(db, session_id=sid)
+                st.reset_entry()
+                confirm.update(ids=[], since=None, reasked=0)
+                await send_json({"type": "cleared"})
+                bus.publish("reject_tap", session_id=sid, site=st.site_code, discarded=n)
+                st.say_system("The supervisor tapped NAHI (no) on the read-back; the draft was discarded. Ask in one "
+                              "short sentence what was wrong.")
             elif kind == "activity_start":
                 q.send_activity_start()
             elif kind == "activity_end":
@@ -254,6 +298,7 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
             if ev.input_transcription and ev.input_transcription.text:
                 t = ev.input_transcription.text
                 final = not ev.partial
+                confirm["since"] = None  # the model heard the user (RMS alone can't tell speech from a jackhammer)
                 if final:
                     st.on_user_text(t)
                     bus.publish("user_turn", session_id=sid, site=st.site_code, text=t, via="voice")
@@ -298,6 +343,10 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
                 agent_speaking = False
                 agent_state["speaking"] = False
                 await send_json({"type": "turn_complete"})
+                # own task: a socket close cancels downstream, and must not cut a DB query in half (leaked connection)
+                t = asyncio.create_task(after_agent_turn())
+                side_tasks.add(t)
+                t.add_done_callback(side_tasks.discard)
             if ev.usage_metadata:
                 um = ev.usage_metadata
                 guard["tokens"] = max(guard["tokens"], um.total_token_count or 0)
@@ -325,6 +374,15 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
             if st.kick.is_set():
                 guard["ended"] = "superseded"
                 return  # a reconnect from the same user took over
+            if (confirm["ids"] and confirm["since"] is not None and s.confirm_reask_seconds > 0
+                    and not agent_state["speaking"] and confirm["reasked"] < s.confirm_reask_max
+                    and time.time() - confirm["since"] >= s.confirm_reask_seconds):
+                confirm["reasked"] += 1
+                confirm["since"] = None  # restarts after the agent's next turn
+                bus.publish("confirm_reask", session_id=sid, site=st.site_code, n=confirm["reasked"])
+                q_text = REASK.get(st.lang, REASK["hi"])
+                st.say_system(f"No answer was heard to your read-back (noise). Ask ONLY this, nothing else: "
+                              f"\"{q_text}\". Do not repeat the read-back.")
             elapsed = time.time() - t_start
             reason = None
             if not warned and limit_s - elapsed <= 20 and limit_s > 40:
@@ -368,13 +426,23 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
             SESSIONS.pop(sid, None)
         if model_failed and time.time() - t0 < 10:
             st.resume_handle = None  # a handle that fails right away is stale: next time start the model fresh
-        if guard["ended"] not in ("off_topic",):
-            resume.park(st)  # a reconnect within the window picks up drafts + conversation
-        if quota.ACTIVE.get(who.id) == sid:
-            quota.ACTIVE.pop(who.id, None)
-        await quota.record(who.id, live_seconds=time.time() - t0, tokens=guard["tokens"])
-        bus.publish("session_end", session_id=sid, site=st.site_code, seconds=round(time.time() - t0, 1),
-                    tokens=guard["tokens"], reason=guard["ended"], usage=dict(st.usage))
-        st.closed.set()  # last: a reconnect waiting to take over may proceed now
+        async def cleanup() -> None:
+            if side_tasks:  # let in-flight DB checks finish (they are short) instead of cancelling them mid-query
+                await asyncio.wait(side_tasks, timeout=5)
+            if quota.ACTIVE.get(who.id) == sid:
+                quota.ACTIVE.pop(who.id, None)
+            await quota.record(who.id, live_seconds=time.time() - t0, tokens=guard["tokens"])
+            bus.publish("session_end", session_id=sid, site=st.site_code, seconds=round(time.time() - t0, 1),
+                        tokens=guard["tokens"], reason=guard["ended"], usage=dict(st.usage))
+            if guard["ended"] not in ("off_topic",):
+                resume.park(st)  # a reconnect within the window picks up drafts + conversation
+            st.closed.set()  # last: a reconnect waiting to take over may proceed now
+
+        # its own shielded task: if this handler is cancelled (shutdown, test client), the usage write and the
+        # park still finish instead of stopping half-way through a DB call
+        ct = asyncio.create_task(cleanup())
+        HANDLERS.add(ct)
+        ct.add_done_callback(HANDLERS.discard)
+        await asyncio.shield(ct)
         with contextlib.suppress(Exception):
             await ws.close()
