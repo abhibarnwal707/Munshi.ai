@@ -1,0 +1,11 @@
+{
+ "subset": "full",
+ "split": "dev",
+ "harness": "v3-confirm-repeat",
+ "snrs": [
+  10.0,
+  5.0
+ ],
+ "cases": 54,
+ "workers": 6
+}

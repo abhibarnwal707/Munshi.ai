@@ -213,6 +213,8 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
     agent_state = {"speaking": False}
     # confirmation mode: after a read-back, wait for haan/nahi; re-ask in one word if the answer is lost in noise
     confirm: dict[str, Any] = {"ids": [], "since": None, "reasked": 0}
+    # the phone keeps playing for seconds after the model's turn_complete: track when playback really ends
+    playback = {"until": 0.0}
     side_tasks: set[asyncio.Task[None]] = set()
 
     async def after_agent_turn() -> None:
@@ -226,7 +228,8 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
             return
         if ids != confirm["ids"]:
             confirm["reasked"] = 0
-        confirm.update(ids=ids, since=time.time())
+        # start the silence timer when the read-back has finished PLAYING, not when the model finished sending it
+        confirm.update(ids=ids, since=max(time.time(), playback["until"]))
         await send_json({"type": "await_confirm", "draft_ids": ids})
 
     async def upstream() -> None:
@@ -368,8 +371,11 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
                         if not agent_speaking:
                             st.on_agent_speaking()
                             agent_speaking = True
+                        now_t = time.time()  # 24 kHz 16-bit mono = 48,000 bytes per second of speech
+                        playback["until"] = max(playback["until"], now_t) + len(p.inline_data.data) / 48000
                         await send_bytes(p.inline_data.data)
             if ev.interrupted:
+                playback["until"] = time.time()  # the client flushed its buffer
                 agent_speaking = False
                 agent_state["speaking"] = False
                 await send_json({"type": "interrupted"})
