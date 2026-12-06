@@ -2,21 +2,23 @@
 
 This guide assumes you have never done this before. Follow it top to bottom.
 
-**What you'll make:** one continuous screen recording, about **4½ minutes**, on your Mac, with your voice. No video editing. If a take goes wrong, reset (30 seconds) and record again.
+**What you'll make:** one continuous screen recording, **under 2 minutes** (the submission limit), on your Mac, with your voice. No video editing. If a take goes wrong, reset (30 seconds) and record again.
 
-## The story you're telling
+## The story you're telling (one story, under 2 minutes)
 
-A cement truck arrives at the site. The **challan says 400 bags**, but the supervisor **counts only 380** coming off the truck. Paper registers miss this, and the vendor gets paid for 400. On top of that, **10 bags are torn**, so the supervisor accepts only 370.
+A cement truck arrives. The **challan says 400 bags**, but the supervisor **counts only 380** coming off the truck. With a paper register nobody notices, and the vendor is paid for 400. On top of that, **10 bags are torn**, so he accepts only 370.
 
-Munshi catches all of it by voice, in loud site noise:
+In under two minutes the video shows Munshi catching it by voice, in site noise:
 1. It reads the challan photo, hears the supervisor's count, and flags the **shortage** against the challan and the purchase order.
-2. The supervisor **interrupts** Munshi mid-sentence to reject the 10 torn bags. Munshi re-checks the new number digit by digit.
-3. Nothing is saved until the supervisor says **"haan"**.
-4. The **project manager** gets the shortage with the evidence, approves it, and Munshi tells the supervisor.
-5. Then a clean delivery, an **undo**, a **duplicate challan** that gets blocked, **attendance**, and the **ops console** with the measured results.
+2. The supervisor **corrects himself and interrupts Munshi** to reject the torn bags. Munshi re-checks the number digit by digit.
+3. Nothing is saved until he says **"haan"**.
+4. The **project manager** approves with one click, and Munshi tells the supervisor.
+5. The **ops console** shows every step, and the closing line gives the measured accuracy.
+
+Undo, duplicate blocking and attendance are in the app and the README; there's no room for them in 2 minutes.
 
 **You play two voices:**
-- **Narrator:** you, in English, explaining to the judges.
+- **Narrator:** you, in English, explaining to the judges. Keep it to the short lines below, and say them **only while Munshi is silent**.
 - **Supervisor:** you, in Hinglish, talking to Munshi.
 
 ---
@@ -124,7 +126,7 @@ After a reset the next receipt is **GRN #1027**, and three trucks are due today:
 
 ### 1.9 Rehearse once
 
-Do Part 3 once without recording, then 1.8 again, then record. Each supervisor account has **20 voice-minutes a day**; a take uses about 4.
+Do Part 3 once without recording and **time it with your phone's stopwatch**. It should end before 2:00. Then do 1.8 again and record. Each supervisor account has **20 voice-minutes a day**; a take uses about 2.
 
 ---
 
@@ -155,96 +157,44 @@ Do Part 3 once without recording, then 1.8 again, then record. Each supervisor a
 
 ---
 
-## Part 3: The script
+## Part 3: The script (target 1:50)
 
-### Beat 0: The problem (about 25 seconds)
+Times are where you should be on the stopwatch. If you're running late, shorten the narration, not Munshi's lines.
 
-**Screen:** supervisor screen, status **Not started**. Munshi isn't listening yet.
+### 0:00 to 0:12 · The problem
 
-🗣 **NARRATOR:** "On Indian construction sites, deliveries are written in a paper register and checked days later. If a truck brings fewer bags than the challan says, nobody notices, and the vendor is paid in full. This is AI Munshi, a voice clerk built on the Gemini Live API. The supervisor just speaks, in his own words, over the site noise, and every entry is checked before it's saved. Everything you'll see is live."
+**Screen:** supervisor screen, status **Not started**.
 
-### Beat 1: The short delivery (about 90 seconds)
+🗣 **NARRATOR:** "Construction sites lose money when trucks deliver less than the challan says. This is AI Munshi: the supervisor speaks, and every delivery is checked before it's saved. Everything here is live, on Gemini Live."
 
-**Screen:** supervisor screen.
+### 0:12 to 1:05 · The short delivery
 
-1. 🗣 **NARRATOR:** "A cement truck has arrived. The supervisor uploads the challan. It says 400 bags."
-2. Click **Upload challan** → **Desktop** → **challan_ambuja_4417_phone.jpg** → **Open**.
-   - **You'll see:** "Challan photo ready. Munshi will read it when you start."
-3. Click on the empty conversation area. **Tap** `Space` once to start.
-   - **You'll hear:** "Namaste Ramesh ji. Aaj 3 truck aane hain. Boliye."
-   - **You'll see:** the status shows **Ready** (green dot); Munshi reads the photo in the background. The mic button stays dark: it turns **red and pulses only while you hold Space**.
-4. 🗣 **NARRATOR:** "But the supervisor has counted the bags coming off the truck."
-5. 🎙 **HOLD SPACE:** "**Ambuja ka truck aaya hai. Challan pe 400 bag likha hai, lekin humne gine, sirf 380 bag utre.**" → release.
-   - **You'll hear (roughly):** "Ambuja Cement ka 380 bag cement, challan number chaar chaar ek saat. Challan pe 400 tha, par 20 bag kam aaye hain, isliye PM approval ke liye jayega. Confirm karoon?"
-   - **You'll see:** the slip on the right: challan **4 4 1 7**, **380 bag**, **PO 400**, **On the challan 400 bag**, and a yellow **Shortage** line. Munshi matched three sources: what was said, the photo, and the purchase order.
-6. **Interrupt while Munshi is still speaking** (during "…20 bag kam aaye hain…"): 🎙 **HOLD SPACE:** "**Ruko ruko. 10 bag phate hue hain, woh wapas jayenge. 370 bag hi lenge.**" → release.
-   - **You'll see and hear:** Munshi stops instantly. Then, because a number changed, it double-checks it (roughly): "Qty 370 hai? Ek-ek digit karke boliye."
-7. 🎙 **HOLD SPACE:** "**Haan. Teen saat zero.**" → release.
-   - **You'll hear (roughly):** "Ambuja Cement ka 370 bag, challan chaar chaar ek saat. Challan pe 400 tha par 370 mile hain, 30 bag kam hain, PM approval ke liye jayega. Confirm karoon?"
-   - **You'll see:** the slip shows **~~380 bag~~ 370 bag**. The **हाँ · Save** and **नहीं** buttons turn active, and the slip gets a dark outline.
-8. 🗣 **NARRATOR:** "He corrected himself mid-sentence and interrupted Munshi. Munshi re-checked the new number digit by digit. And nothing is saved until he says yes."
-9. 🎙 **HOLD SPACE:** "**Haan.**" → release.
-   - **You'll hear (roughly):** "Entry ho gayi hai, GRN number ek zero do saat. Shortage ki wajah se PM approval pending hai."
-   - **You'll see:** the slip becomes **GRN #1027**, "Posted · PM approval pending", with an **Undo** button.
+1. Click **Upload challan** → **Desktop** → **challan_ambuja_4417_phone.jpg** → **Open**. Click on the empty conversation area.
+   🗣 **NARRATOR (while uploading):** "The challan says 400 bags."
+2. **Tap** `Space` once to start. Munshi: "Namaste Ramesh ji. Aaj 3 truck aane hain. Boliye." Status: **Ready**.
+3. 🎙 **HOLD SPACE:** "**Ambuja ka truck aaya hai. Challan pe 400 bag likha hai, lekin humne gine, sirf 380 bag utre.**" → release.
+   - Munshi (roughly): "…Challan pe 400 tha, par 20 bag kam aaye hain, isliye PM approval ke liye jayega. Confirm karoon?"
+   - The slip on the right shows **380 bag**, **PO 400**, **On the challan 400 bag**, and a yellow **Shortage** line.
+4. **Interrupt while Munshi is still speaking** (around "…20 bag kam…"): 🎙 **HOLD SPACE:** "**Ruko ruko. 10 bag phate hue hain. 370 bag hi lenge.**" → release.
+   - Munshi stops at once, then double-checks: "Qty 370 hai? Ek-ek digit karke boliye."
+5. 🎙 **HOLD SPACE:** "**Haan. Teen saat zero.**" → release.
+   - Munshi reads back 370 bags, 30 short, PM approval, "Confirm karoon?". The slip shows **~~380 bag~~ 370 bag** and the **हाँ · Save** button turns active.
+6. 🎙 **HOLD SPACE:** "**Haan.**" → release.
+   - Munshi: "Entry ho gayi hai, GRN number ek zero do saat… PM approval pending." The slip shows **GRN #1027 · Posted · PM approval pending**.
+7. 🗣 **NARRATOR:** "Photo, spoken count and purchase order, matched. A correction and an interruption, handled. Nothing saved until he said yes."
 
-### Beat 2: The project manager approves (about 40 seconds)
+### 1:05 to 1:30 · The project manager approves
 
-1. Press `Cmd + `` ` `` → the **Incognito** window (PM screen). The supervisor window pauses automatically.
-   - **You'll see:** under **To decide**, **Short supply** with the rupees at risk. On the right: "370 bag Cement OPC 53 · PO 400", GRN #1027, Ambuja Cement, challan 4417, the **challan photo**, and **Confirmed with: "Haan."**
-2. 🗣 **NARRATOR:** "The project manager gets the shortage with the evidence: the challan photo, what was delivered against the order, and the supervisor's own confirmation."
-3. Click the **challan photo** to show it full size; click again to close.
-4. Click the **Note** box, type **debit note for 30 bags**, then click **Approve**.
-5. Press `Cmd + `` ` `` → back to the **normal** window. Munshi resumes listening.
-   - **You'll hear:** Munshi tells the supervisor the PM approved.
-   - **You'll see:** the slip shows a green **PM approved · debit note for 30 bags**.
-6. 🗣 **NARRATOR:** "One click, and the decision reaches the site by voice. The vendor gets paid for 370 bags, not 400."
+1. `Cmd + `` ` `` → **Incognito** window (PM). The approval is open: **Short supply**, rupees at risk, 370 bags against PO 400, the challan photo, and "Confirmed with: Haan".
+   🗣 **NARRATOR:** "The project manager sees the evidence and approves."
+2. Click **Approve** (skip the note to save time).
+3. `Cmd + `` ` `` → back to the **normal** window. Munshi tells the supervisor the PM approved; the slip shows a green **PM approved**.
 
-### Beat 3: A clean delivery, then undo (about 45 seconds)
+### 1:30 to 1:55 · The console and the results
 
-Click on the empty conversation area first.
-
-1. 🎙 **HOLD SPACE:** "**Tata se 3000 kilo 12 mm sariya aaya, challan 3017.**" → release.
-   - **You'll hear (roughly):** "Tata Tiscon ka teen hazar kilo TMT barah mm sariya, challan teen shoonya ek saat. Confirm karoon?"
-   - **You'll see:** a new slip, no warnings: it matches the order.
-2. 🗣 **NARRATOR:** "In heavy noise, the supervisor can also just tap."
-   Click the green **हाँ · Save** on the slip.
-   - **You'll see:** **GRN #1028 · Posted**, and an **Undo** button counting down from 2:00.
-3. Click on the empty conversation area. 🎙 **HOLD SPACE:** "**Last entry undo karo.**" → release.
-   - **You'll hear:** "Last entry undo kar di gayi hai." The slip shows **GRN #1028 · Reversed**.
-4. 🗣 **NARRATOR:** "Undo works for two minutes, and it never deletes anything. It writes a reversing entry, so the ledger keeps the full history."
-
-### Beat 4: The same challan again is blocked (about 25 seconds)
-
-1. 🎙 **HOLD SPACE:** "**Ambuja ka ek aur truck aaya, 400 bag, challan 4417.**" → release.
-   - **You'll hear (roughly):** "Challan number chaar chaar ek saat pehle hi GRN ek zero do saat mein post ho chuka hai, duplicate entry nahi kar sakta."
-   - **You'll see:** a slip **Not saved · Blocked**, "Already recorded as GRN #1027".
-2. 🗣 **NARRATOR:** "The same challan can't be billed twice."
-
-### Beat 5: Attendance (about 30 seconds)
-
-1. 🎙 **HOLD SPACE:** "**Aaj 23 log aaye, 4 mistri, Sunil chhutti pe hai.**" → release.
-   - **You'll hear (roughly):** "Aaj 23 log present hain, jismein 4 mistri hain aur Sunil Pawar chhutti pe hain. Confirm karoon?"
-2. 🎙 **HOLD SPACE:** "**Haan.**" → release. The slip shows **Saved**.
-3. 🗣 **NARRATOR:** "Attendance and petty cash work the same way. It even knew Sunil's full name from the site's worker list."
-4. Press `Esc` to end the session. The status returns to **Not started**.
-
-### Beat 6: The ops console (about 40 seconds)
-
-1. Press `Cmd + 2` (console).
-2. Move the mouse over each part as you speak:
-   - **Top numbers.** 🗣 "Today's deliveries, and what's waiting for the PM."
-   - **Live entry.** 🗣 "Each entry goes from spoken words to a confirmed transaction."
-   - **Conversation** → click **Tool calls and latency**. 🗣 "Every tool call Munshi made, with its timing." Then click **Story**.
-   - Scroll down to **Goods receipts**. 🗣 "GRN 1027 approved with a shortage, 1028 reversed."
-   - **Audit trail.** 🗣 "And who did what, and when."
-
-### Beat 7: Results and close (about 25 seconds)
-
-🗣 **NARRATOR:** "We tested Munshi with real voices on ordinary phones. It got 97.5% of the numbers right on the first pass, and 94.9% after the read-back. Across 377 test runs in construction noise, not a single wrong entry was posted. It costs about three and a half rupees per entry. AI Munshi: speak it on site, and it's verified, posted and approved."
-
-Stop the noise on your phone. Click **■** in the menu bar. The video is on your Desktop.
-
----
+1. Press `Cmd + 2` (console). Point at **Live entry** and the **Conversation** list, then click **Tool calls and latency** once.
+2. 🗣 **NARRATOR:** "Every step is logged, with its timing. Tested with real voices on ordinary phones, Munshi got 97.5% of numbers right first time, and in 377 test runs in construction noise it never posted a wrong entry. AI Munshi: speak it on site, and it's verified."
+3. Stop the noise. Click **■** in the menu bar.
 
 ## Part 4: If something goes differently (keep recording)
 
@@ -262,7 +212,7 @@ Stop the noise on your phone. Click **■** in the menu bar. The video is on you
 ## Part 5: After recording (no editing software needed)
 
 1. Double-click the video on your Desktop (`Screen Recording … .mov`). It opens in **QuickTime Player**. Watch it once.
-2. Optional, to cut the start or end: **Edit → Trim** (`Cmd + T`), drag the yellow handles, **Trim**, then **File → Save**.
+2. **Check the length:** it must be **2:00 or less**. To cut the silent start or end: **Edit → Trim** (`Cmd + T`), drag the yellow handles, click **Trim**, then **File → Save**. If it's still over 2:00, record again with shorter narration.
 3. **youtube.com** → **Create** → **Upload video** → choose the file → title "AI Munshi: voice clerk for construction sites (Gemini Live)" → **Next** until **Visibility** → **Unlisted** → **Save**. Copy the link.
 4. Send me the link; I'll add it to the top of the README.
 5. After judging: `bash infra/pause.sh` (in Terminal, inside the `Munshi.ai` folder) to stop the cloud costs.
@@ -271,13 +221,10 @@ Stop the noise on your phone. Click **■** in the menu bar. The video is on you
 
 ## Cue card (keep this on your phone)
 
-| Beat | Screen | Do / 🎙 hold Space and say |
+| Time | Screen | Do / 🎙 hold Space and say |
 |---|---|---|
-| 0 | Supervisor | narration only |
-| 1 | Supervisor | Upload challan → tap Space → 🎙 "Ambuja ka truck aaya hai. Challan pe 400 bag likha hai, lekin humne gine, sirf 380 bag utre." → interrupt 🎙 "Ruko ruko. 10 bag phate hue hain, woh wapas jayenge. 370 bag hi lenge." → 🎙 "Haan. Teen saat zero." → 🎙 "Haan." |
-| 2 | PM (`Cmd + `` ` ``) | photo → note "debit note for 30 bags" → **Approve** → back (`Cmd + `` ` ``) |
-| 3 | Supervisor | 🎙 "Tata se 3000 kilo 12 mm sariya aaya, challan 3017." → click **हाँ · Save** → 🎙 "Last entry undo karo." |
-| 4 | Supervisor | 🎙 "Ambuja ka ek aur truck aaya, 400 bag, challan 4417." |
-| 5 | Supervisor | 🎙 "Aaj 23 log aaye, 4 mistri, Sunil chhutti pe hai." → 🎙 "Haan." → `Esc` |
-| 6 | Console (`Cmd + 2`) | top numbers → Live entry → Tool calls and latency → Story → Goods receipts → Audit trail |
-| 7 | Console | closing narration → stop noise → ■ |
+| 0:00 | Supervisor | 🗣 "Construction sites lose money when trucks deliver less than the challan says. This is AI Munshi…" |
+| 0:12 | Supervisor | Upload challan 🗣 "The challan says 400 bags." → tap Space → 🎙 "Ambuja ka truck aaya hai. Challan pe 400 bag likha hai, lekin humne gine, sirf 380 bag utre." |
+| ~0:35 | Supervisor | interrupt 🎙 "Ruko ruko. 10 bag phate hue hain. 370 bag hi lenge." → 🎙 "Haan. Teen saat zero." → 🎙 "Haan." → 🗣 "Photo, spoken count and purchase order, matched…" |
+| 1:05 | PM (`Cmd + `` ` ``) | 🗣 "The project manager sees the evidence and approves." → **Approve** → back (`Cmd + `` ` ``) |
+| 1:30 | Console (`Cmd + 2`) | Tool calls and latency → 🗣 "Every step is logged… 97.5%… 377 test runs… AI Munshi: speak it on site, and it's verified." → ■ |
