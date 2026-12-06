@@ -72,6 +72,7 @@ class Settings(BaseSettings):
     quota_global_tokens_per_day: int = 5_000_000  # whole project
     session_max_minutes: int = 10
     idle_timeout_seconds: int = 90  # no user speech -> close the live session
+    cron_secret: str = ""  # Secret Manager munshi-cron-secret; Cloud Scheduler sends it (empty = cron endpoint off)
     confirm_reask_seconds: float = 4.0  # read-back done, no speech for this long -> ask "haan ya nahi?" (0 = off)
     confirm_reask_max: int = 2  # re-asks per read-back
     off_topic_limit: int = 3  # consecutive off-topic turns -> end session

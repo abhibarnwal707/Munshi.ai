@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { getSession, logout } from '../lib/auth'
 import { api, useEvents, type BusEvent } from '../lib/api'
 import { feedback } from '../lib/feedback'
+import { DailyReport } from '../components/DailyReport'
 
 type Ap = Record<string, any>
 const REASON: Record<string, { label: string; icon: string }> = {
@@ -13,7 +14,7 @@ const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString([], { 
 
 export default function PM() {
   const me = getSession()!.user
-  const [tab, setTab] = useState<'pending' | 'history' | 'ask'>('pending')
+  const [tab, setTab] = useState<'pending' | 'history' | 'ask' | 'report'>('pending')
   const [invite, setInvite] = useState<string | null>(null)
   async function makeInvite() {
     try { setInvite((await api<{ code: string }>('/api/invites', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uses: 1, days: 7 }) })).code) }
@@ -72,10 +73,10 @@ export default function PM() {
         </div>
         {invite && <div className="mt-2 rounded-lg bg-white/10 px-3 py-2 text-sm">Invite code (1 use, 7 days): <b className="font-mono tracking-widest">{invite}</b> <button className="ml-2 text-xs text-white/60" onClick={() => setInvite(null)}>✕</button></div>}
         <div className="mt-3 flex">
-          {(['pending', 'history', 'ask'] as const).map((t) => (
+          {(['pending', 'history', 'ask', 'report'] as const).map((t) => (
             <button key={t} onClick={() => setTab(t)}
               className={`flex-1 border-b-4 pb-2 text-sm font-bold ${tab === t ? 'border-saffron text-white' : 'border-transparent text-white/50'}`}>
-              {t === 'pending' ? `Pending (${pending.length})` : t === 'history' ? `History (${decided.length})` : '✨ Ask Munshi'}
+              {t === 'pending' ? `Pending (${pending.length})` : t === 'history' ? `History (${decided.length})` : t === 'ask' ? '✨ Ask' : '📋 Report'}
             </button>
           ))}
         </div>
@@ -142,6 +143,7 @@ export default function PM() {
           ))}
         </div>
       )}
+      {tab === 'report' && <DailyReport />}
       {tab === 'ask' && (
         <div className="space-y-3 p-3">
           <div className="rounded-xl bg-card p-3 text-sm text-muted">

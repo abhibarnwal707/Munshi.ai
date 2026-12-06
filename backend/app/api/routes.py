@@ -341,6 +341,70 @@ async def my_offline_entries(user: User = Depends(current_user)) -> list[dict[st
                  "result": r.result, "created_at": _iso(r.created_at)} for r in rows]
 
 
+async def _store_report(site: Site, r: dict[str, Any], actor: str) -> None:
+    async with session_factory()() as db:
+        await ledger.audit(db, site.id, actor, "daily_report", "site", site.id,
+                           f"Daily report {r['facts']['day']} ({r['source']})", report=r)
+        await db.commit()
+    bus.publish("daily_report", site=site.code, day=r["facts"]["day"], source=r["source"])
+
+
+@router.post("/reports/daily")
+async def daily_report(site: str | None = None, day: str | None = None,
+                       me: User = Depends(require_role("pm", "admin"))) -> dict[str, Any]:
+    """Build today's (or `day`'s) site report: numbers from SQL, prose from Flash, every number re-verified."""
+    from datetime import date as _date
+
+    from app.services import daily_report as dr
+
+    st = await resolve_site(me, site)
+    try:
+        d = _date.fromisoformat(day) if day else None
+    except ValueError as e:
+        raise HTTPException(400, "day must be YYYY-MM-DD") from e
+    allowed = await quota.can_ask_analyst(me)  # a report is one paid model call: same daily cap as Ask Munshi
+    if not allowed.ok:
+        raise HTTPException(429, allowed.message)
+    async with session_factory()() as db:
+        r = await dr.build(db, st, d)
+    await quota.record(me.id, analyst=1)
+    await _store_report(st, r, me.name)
+    return r
+
+
+@router.get("/reports/daily/latest")
+async def latest_report(site: str | None = None, me: User = Depends(require_role("pm", "admin"))) -> dict[str, Any]:
+    st = await resolve_site(me, site)
+    async with session_factory()() as db:
+        a = (await db.execute(select(AuditEvent).where(AuditEvent.site_id == st.id, AuditEvent.action == "daily_report")
+                              .order_by(desc(AuditEvent.id)).limit(1))).scalar_one_or_none()
+    if a is None:
+        raise HTTPException(404, "no report yet")
+    return {**a.details.get("report", {}), "created_at": _iso(a.created_at), "by": a.actor}
+
+
+@router.post("/reports/daily/run")
+async def daily_report_cron(request: Request) -> dict[str, Any]:
+    """Cloud Scheduler (19:00 IST) builds every site's report. Authenticated by the X-Cron-Secret header."""
+    import hmac
+
+    from app.services import daily_report as dr
+
+    secret = get_settings().cron_secret
+    given = request.headers.get("x-cron-secret", "")
+    if not secret or not hmac.compare_digest(given.encode(), secret.encode()):
+        raise HTTPException(403)
+    out = []
+    async with session_factory()() as db:
+        sites_ = list((await db.execute(select(Site))).scalars())
+    for st in sites_:
+        async with session_factory()() as db:
+            r = await dr.build(db, st)
+        await _store_report(st, r, "scheduler")
+        out.append({"site": st.code, "source": r["source"]})
+    return {"ok": True, "reports": out}
+
+
 @router.get("/photos/{pid}")
 async def get_photo(pid: str, me: User = Depends(current_user)) -> Response:
     meta = await photos.photo_meta(pid)
