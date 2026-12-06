@@ -157,7 +157,7 @@ export function ReadbackCard({ card, onConfirm, onUndo, onClose }: {
             )}
           </div>
         )}
-        {card.draft_id && !card.posted && <p className="mt-2 text-center text-[13px] text-muted">Or just say “haan”. To change something, say it.</p>}
+        {card.draft_id && !card.posted && <p className="mt-2 text-center text-[13px] text-muted">Or say “haan”.</p>}
       </div>
     </div>
   )

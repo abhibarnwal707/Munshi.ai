@@ -63,7 +63,17 @@ POSTABLE = ("PROCEED", "POST_WITH_APPROVAL")
 def pcm_rms(chunk: bytes) -> float | None:
     """RMS of 16-bit PCM in C (numpy), so ~800 samples per 50 ms frame don't run as Python multiplications on the
     event loop for every live session."""
-    import numpy as np
+    try:
+        import numpy as np
+    except ImportError:  # never let a missing wheel break the voice loop
+        import array
+        import math
+        import sys
+
+        b = array.array("h", chunk[: len(chunk) // 2 * 2])
+        if sys.byteorder == "big":
+            b.byteswap()
+        return math.sqrt(sum(x * x for x in b) / len(b)) if len(b) else None
 
     a = np.frombuffer(chunk[: len(chunk) // 2 * 2], dtype="<i2")
     if a.size == 0:

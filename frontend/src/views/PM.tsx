@@ -70,29 +70,103 @@ export default function PM() {
     { key: 'ask', label: 'Ask', icon: 'sparkle' }, { key: 'report', label: 'Report', icon: 'report' },
   ]
 
+  const [sel, setSel] = useState<number | null>(focusId)
+  const selected = pending.find((a) => a.approval_id === sel) ?? pending[0]
+  const allClear = (
+    <div className="cut-br bg-surface p-6">
+      <Icon name="check" size={28} className="text-positive" />
+      <p className="mt-2 text-[17px] font-semibold">All clear</p>
+      <p className="mt-1 text-[14px] text-muted">New exceptions appear here.</p>
+    </div>
+  )
+  const renderCard = (a: Ap, wide: boolean) => (
+            <article key={a.approval_id} id={wide ? undefined : `ap-${a.approval_id}`} className={`slide-in cut-br overflow-hidden bg-surface ${!wide && focusId === a.approval_id ? 'outline outline-2 outline-signal' : ''}`}>
+              <div className="h-1.5 bg-amber" aria-hidden="true" />
+              <div className={wide ? 'p-6' : 'p-4'}>
+                <div className="flex items-start justify-between gap-3">
+                  <h2 className={`${wide ? 'text-[22px]' : 'text-[17px]'} font-semibold leading-snug`}>{a.approval.reasons.map((r: string) => REASON[r]?.label ?? r).join(' · ')}</h2>
+                  <div className="shrink-0 text-right">
+                    <div className={`tabular ${wide ? 'text-[28px]' : 'text-[20px]'} font-bold leading-none`}>{inr(a.approval.value_at_risk_inr)}</div>
+                    <div className="mt-0.5 text-xs text-muted">at risk</div>
+                  </div>
+                </div>
+                
+                <div className="mt-3 grid grid-cols-[1fr_auto] gap-3">
+                  <dl className={`space-y-1.5 ${wide ? 'text-[16px]' : 'text-[14px]'}`}>
+                    {a.lines.map((l: any) => (
+                      <div key={l.line_no}><b className="tabular font-semibold">{l.qty} {l.uom}</b> {l.item}{l.po_expected_today != null && <span className="text-muted"> · PO {l.po_expected_today}</span>}</div>
+                    ))}
+                    <div className="text-muted">GRN #{a.grn_no} · {a.vendor} · challan <span className="tabular">{a.challan_no}</span>{a.truck_no ? ` · ${a.truck_no}` : ''}</div>
+                    <div className="text-muted">Vendor reliability <b className="font-semibold text-ink">{Math.round(a.vendor_reliability * 100)}%</b>{a.vendor_issues_30d > 0 && <> · <b className="font-semibold text-ink">{a.vendor_issues_30d}</b> issues in 30 days</>}</div>
+                  </dl>
+                  {a.photo_id ? (
+                    <button onClick={() => setZoom(a.photo_id)} className={`press relative overflow-hidden rounded-[3px] bg-raised ${wide ? 'h-64 w-48' : 'h-28 w-24'}`} aria-label="Open challan photo">
+                      <img src={`/api/photos/${a.photo_id}`} alt="Challan photo" className="h-full w-full object-cover" />
+                      <span className="absolute inset-x-0 bottom-0 bg-ink/75 py-0.5 text-center text-[11px] font-medium text-white">Challan</span>
+                    </button>
+                  ) : <div className={`grid place-items-center rounded-[3px] bg-raised px-2 text-center text-[12px] text-muted ${wide ? 'h-64 w-48' : 'h-28 w-24'}`}>No photo · voice only</div>}
+                </div>
+
+                <div className="mt-3 rounded-[3px] bg-ground px-3 py-2.5 text-[13px]">
+                  <div className="text-muted">Logged by <b className="font-semibold text-ink">{a.approval.requested_by}</b> · {when(a.posted_at)}{a.evidence?.geo?.lat && <span className="ml-1 inline-flex items-center gap-0.5"><Icon name="pin" size={13} />on site</span>}</div>
+                  <div className="mt-0.5 text-ink-2">Confirmed with: “{a.evidence?.confirm_transcript ?? (a.evidence?.tapped ? 'tapped Yes' : '—')}”</div>
+                </div>
+
+                <label className={`mt-3 block ${wide ? 'max-w-md' : ''}`}>
+                  <span className="mb-1 block text-[13px] font-medium">Note <span className="font-normal text-muted">(optional)</span></span>
+                  <input className="h-11 w-full rounded-[3px] border border-control px-3 text-[15px] outline-none focus:border-ink" placeholder="e.g. raise a debit note"
+                    value={notes[a.approval_id] ?? ''} onChange={(e) => setNotes({ ...notes, [a.approval_id]: e.target.value })} />
+                </label>
+                <div className={`mt-3 grid grid-cols-2 gap-2 ${wide ? 'max-w-md' : ''}`}>
+                  <button disabled={busy === a.approval_id} onClick={() => decide(a, 'approved')} className="press flex h-14 items-center justify-center gap-2 rounded-[3px] bg-positive text-[16px] font-semibold text-white disabled:opacity-50"><Icon name="check" size={20} stroke={2.25} />Approve</button>
+                  <button disabled={busy === a.approval_id} onClick={() => decide(a, 'rejected')} className="press flex h-14 items-center justify-center gap-2 rounded-[3px] border border-control bg-surface text-[16px] font-semibold text-negative hover:border-negative disabled:opacity-50"><Icon name="x" size={20} stroke={2.25} />Reject</button>
+                </div>
+                <p className="mt-2 text-[13px] text-muted">Reject = keep goods, hold payment.</p>
+                <a className="press mt-2 inline-flex items-center gap-1.5 text-[14px] font-semibold text-ink underline-offset-2 hover:underline" target="_blank" rel="noreferrer"
+                  href={`https://wa.me/?text=${encodeURIComponent(`AI Munshi · GRN ${a.grn_no} · ${a.vendor} · challan ${a.challan_no} · ${a.approval.reasons.join(', ')}${a.approval.value_at_risk_inr ? ` · Rs ${a.approval.value_at_risk_inr} at risk` : ''} · ${location.origin}/pm?approval=${a.approval_id}`)}`}><Icon name="share" size={16} />Share on WhatsApp</a>
+              </div>
+            </article>
+  )
+
   return (
-    <div className="mx-auto min-h-full max-w-md bg-ground pb-[calc(76px+env(safe-area-inset-bottom))]">
-      <header className="sticky top-0 z-10 bg-surface px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
-        <div className="flex items-center justify-between">
-          <Wordmark />
+    <div className="mx-auto min-h-full max-w-md bg-ground pb-[calc(76px+env(safe-area-inset-bottom))] lg:max-w-none lg:pb-0">
+      <header className="sticky top-0 z-10 bg-surface px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] lg:px-6 lg:pb-0">
+        <div className="flex items-center justify-between lg:h-14">
+          <div className="flex items-center gap-4">
+            <Wordmark />
+            <div className="hidden border-l border-control pl-4 lg:block">
+              <div className="text-[17px] font-semibold leading-tight">{siteLabel}</div>
+              <div className="text-[13px] text-muted">{pending.length ? <><b className="font-semibold text-ink">{pending.length} waiting</b>{atRisk > 0 && <> · <span className="tabular">{inr(atRisk)}</span> at risk</>}</> : 'Nothing waiting'}</div>
+            </div>
+            <nav className="ml-6 hidden h-14 items-stretch gap-1 lg:flex" aria-label="Sections">
+              {TABS.map((tb) => (
+                <button key={tb.key} onClick={() => setTab(tb.key)} aria-current={tab === tb.key ? 'page' : undefined}
+                  className={`press relative flex items-center gap-2 px-3 text-[14px] font-semibold ${tab === tb.key ? 'text-ink' : 'text-muted hover:text-ink'}`}>
+                  <Icon name={tb.icon} size={18} />{tb.label}
+                  {!!tb.count && <span className="tabular grid h-5 min-w-5 place-items-center rounded-full bg-signal px-1.5 text-[11px] font-bold text-white">{tb.count}</span>}
+                  {tab === tb.key && <span className="absolute inset-x-2 bottom-0 h-[3px] bg-signal" />}
+                </button>
+              ))}
+            </nav>
+          </div>
           <div className="flex items-center gap-1">
-            <button className="press flex h-9 items-center gap-1.5 rounded-[3px] px-2.5 text-[13px] font-semibold hover:bg-raised" onClick={makeInvite}><Icon name="plus" size={16} />Invite supervisor</button>
+            <span className="mr-2 hidden text-[13px] text-muted lg:inline">{me.name}</span><button className="press flex h-9 items-center gap-1.5 rounded-[3px] px-2.5 text-[13px] font-semibold hover:bg-raised" onClick={makeInvite}><Icon name="plus" size={16} />Invite</button>
             <button className="press grid h-9 w-9 place-items-center rounded-[3px] text-muted hover:bg-raised" onClick={logout} aria-label="Log out" title="Log out"><Icon name="logout" size={18} /></button>
           </div>
         </div>
-        <h1 className="mt-3 text-[19px] font-semibold leading-tight tracking-[-0.01em]">{siteLabel}</h1>
-        <p className="mt-0.5 text-[14px] text-muted">
-          {pending.length ? <><b className="font-semibold text-ink">{pending.length} decision{pending.length > 1 ? 's' : ''} waiting</b>{atRisk > 0 && <> · <b className="tabular font-semibold text-ink">{inr(atRisk)}</b> at risk</>}</> : 'Nothing waiting for you'} · {me.name}
+        <h1 className="mt-3 text-[19px] font-semibold leading-tight tracking-[-0.01em] lg:sr-only">{siteLabel}</h1>
+        <p className="mt-0.5 text-[14px] text-muted lg:hidden">
+          {pending.length ? <><b className="font-semibold text-ink">{pending.length} waiting</b>{atRisk > 0 && <> · <b className="tabular font-semibold text-ink">{inr(atRisk)}</b> at risk</>}</> : 'Nothing waiting'}
         </p>
       </header>
       <div className="hazard h-1.5" aria-hidden="true" />
 
-      {(invite || (alerts !== 'on' && alerts !== 'unsupported')) && (
-        <div className="space-y-2 px-3 pt-3">
-          {alerts !== 'on' && alerts !== 'unsupported' && (
-            <Notice tone={alerts === 'denied' || alerts === 'server_off' ? 'neutral' : 'warning'} icon="bell"
-              action={alerts === 'off' ? <Button size="sm" variant="primary" onClick={async () => { try { setAlerts(await enablePush()) } catch { setAlerts('off') } }}>Turn on</Button> : undefined}>
-              {alerts === 'denied' ? 'Alerts are blocked in this browser’s settings.' : alerts === 'server_off' ? 'Alerts are not set up on the server.' : 'Get a buzz when a new approval arrives, even with the app closed.'}
+      {(invite || alerts === 'off') && (
+        <div className="mx-auto max-w-[1400px] space-y-2 px-3 pt-3 lg:px-4">
+          {alerts === 'off' && (
+            <Notice tone="warning" icon="bell"
+              action={<Button size="sm" variant="primary" onClick={async () => { try { setAlerts(await enablePush()) } catch { setAlerts('off') } }}>Turn on</Button>}>
+              Get alerts for new approvals.
             </Notice>
           )}
           {invite && (
@@ -104,76 +178,59 @@ export default function PM() {
       )}
 
       {tab === 'pending' && (
-        <div className="space-y-3 p-3">
-          {pending.length === 0 && (
-            <div className="cut-br bg-surface p-6">
-              <Icon name="check" size={28} className="text-positive" />
-              <p className="mt-2 text-[17px] font-semibold">All clear</p>
-              <p className="mt-1 text-[14px] text-muted">New shortages, over-rate bills and truck mismatches will appear here as soon as a supervisor logs them.</p>
+        <>
+          <div className="space-y-3 p-3 lg:hidden">
+            {pending.length === 0 && allClear}
+            {pending.map((a) => renderCard(a, false))}
+          </div>
+          <div className="mx-auto hidden max-w-[1400px] grid-cols-[400px_minmax(0,1fr)] gap-4 p-4 lg:grid">
+            <div className="space-y-px self-start">
+              <div className="flex items-baseline justify-between bg-surface px-4 py-3"><h2 className="text-[16px] font-semibold">To decide</h2><span className="tabular text-[13px] text-muted">{pending.length}</span></div>
+              {pending.length === 0 && <div className="bg-surface px-4 py-6 text-[14px] text-muted">Nothing waiting.</div>}
+              {pending.map((a) => (
+                <button key={a.approval_id} onClick={() => setSel(a.approval_id)}
+                  className={`press flex w-full items-start gap-3 px-4 py-3 text-left ${selected?.approval_id === a.approval_id ? 'bg-active' : 'bg-surface hover:bg-raised/60'}`}>
+                  <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-amber" />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-baseline justify-between gap-2"><span className="truncate text-[15px] font-semibold">{a.approval.reasons.map((r: string) => REASON[r]?.label ?? r).join(' · ')}</span><span className="tabular shrink-0 text-[15px] font-bold">{inr(a.approval.value_at_risk_inr)}</span></span>
+                    <span className="block truncate text-[13px] text-muted">{a.vendor} · GRN #{a.grn_no} · {when(a.posted_at)}</span>
+                  </span>
+                </button>
+              ))}
             </div>
-          )}
-          {pending.map((a) => (
-            <article key={a.approval_id} id={`ap-${a.approval_id}`} className={`slide-in cut-br overflow-hidden bg-surface ${focusId === a.approval_id ? 'outline outline-2 outline-signal' : ''}`}>
-              <div className="h-1.5 bg-amber" aria-hidden="true" />
-              <div className="p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <h2 className="text-[17px] font-semibold leading-snug">{a.approval.reasons.map((r: string) => REASON[r]?.label ?? r).join(' · ')}</h2>
-                  <div className="shrink-0 text-right">
-                    <div className="tabular text-[20px] font-bold leading-none">{inr(a.approval.value_at_risk_inr)}</div>
-                    <div className="mt-0.5 text-xs text-muted">at risk</div>
-                  </div>
-                </div>
-                <p className="mt-2 text-[15px] leading-snug text-ink-2">{a.approval.summary}</p>
-
-                <div className="mt-3 grid grid-cols-[1fr_auto] gap-3">
-                  <dl className="space-y-1.5 text-[14px]">
-                    {a.lines.map((l: any) => (
-                      <div key={l.line_no}><b className="tabular font-semibold">{l.qty} {l.uom}</b> {l.item}{l.po_expected_today != null && <span className="text-muted"> · PO {l.po_expected_today}</span>}</div>
+            <div className="min-w-0 space-y-3">{selected ? renderCard(selected, true) : (
+              <>
+                {allClear}
+                {decided.length > 0 && (
+                  <section className="bg-surface px-5 py-4">
+                    <div className="flex items-baseline justify-between"><h2 className="text-[16px] font-semibold">Recent decisions</h2><button className="text-[13px] font-semibold hover:underline" onClick={() => setTab('history')}>View all</button></div>
+                    {decided.slice(0, 6).map((a) => (
+                      <div key={a.approval_id} className="flex items-center gap-4 border-t border-rule py-2.5 text-[14px] first-of-type:mt-2">
+                        <span className="tabular w-16 font-semibold">#{a.grn_no}</span>
+                        <span className="min-w-0 flex-1 truncate">{a.vendor.split(' ')[0]} · {a.approval.reasons.map((r: string) => REASON[r]?.label ?? r).join(', ')}</span>
+                        <span className="tabular w-20 text-right">{inr(a.approval.value_at_risk_inr)}</span>
+                        <span className="w-24 text-right text-muted">{when(a.approval.decided_at)}</span>
+                        <Pill tone={a.approval.status === 'approved' ? 'positive' : 'negative'}>{a.approval.status === 'approved' ? 'Approved' : 'Rejected'}</Pill>
+                      </div>
                     ))}
-                    <div className="text-muted">GRN #{a.grn_no} · {a.vendor} · challan <span className="tabular">{a.challan_no}</span>{a.truck_no ? ` · ${a.truck_no}` : ''}</div>
-                    <div className="text-muted">Vendor reliability <b className="font-semibold text-ink">{Math.round(a.vendor_reliability * 100)}%</b>{a.vendor_issues_30d > 0 && <> · <b className="font-semibold text-ink">{a.vendor_issues_30d}</b> issues in 30 days</>}</div>
-                  </dl>
-                  {a.photo_id ? (
-                    <button onClick={() => setZoom(a.photo_id)} className="press relative h-28 w-24 overflow-hidden rounded-[3px] bg-raised" aria-label="Open challan photo">
-                      <img src={`/api/photos/${a.photo_id}`} alt="Challan photo" className="h-full w-full object-cover" />
-                      <span className="absolute inset-x-0 bottom-0 bg-ink/75 py-0.5 text-center text-[11px] font-medium text-white">Challan</span>
-                    </button>
-                  ) : <div className="grid h-28 w-24 place-items-center rounded-[3px] bg-raised px-2 text-center text-[12px] text-muted">No photo · voice only</div>}
-                </div>
-
-                <div className="mt-3 rounded-[3px] bg-ground px-3 py-2.5 text-[13px]">
-                  <div className="text-muted">Logged by <b className="font-semibold text-ink">{a.approval.requested_by}</b> · {when(a.posted_at)}{a.evidence?.geo?.lat && <span className="ml-1 inline-flex items-center gap-0.5"><Icon name="pin" size={13} />on site</span>}</div>
-                  <div className="mt-0.5 text-ink-2">Confirmed with: “{a.evidence?.confirm_transcript ?? (a.evidence?.tapped ? 'tapped Yes' : '—')}”</div>
-                </div>
-
-                <label className="mt-3 block">
-                  <span className="mb-1 block text-[13px] font-medium">Note for the record <span className="font-normal text-muted">(optional)</span></span>
-                  <input className="h-11 w-full rounded-[3px] border border-control px-3 text-[15px] outline-none focus:border-ink" placeholder="e.g. raise a debit note"
-                    value={notes[a.approval_id] ?? ''} onChange={(e) => setNotes({ ...notes, [a.approval_id]: e.target.value })} />
-                </label>
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  <button disabled={busy === a.approval_id} onClick={() => decide(a, 'approved')} className="press flex h-14 items-center justify-center gap-2 rounded-[3px] bg-positive text-[16px] font-semibold text-white disabled:opacity-50"><Icon name="check" size={20} stroke={2.25} />Approve</button>
-                  <button disabled={busy === a.approval_id} onClick={() => decide(a, 'rejected')} className="press flex h-14 items-center justify-center gap-2 rounded-[3px] border border-control bg-surface text-[16px] font-semibold text-negative hover:border-negative disabled:opacity-50"><Icon name="x" size={20} stroke={2.25} />Reject</button>
-                </div>
-                <p className="mt-2 text-[13px] text-muted">Reject keeps the goods but puts the vendor’s payment on hold.</p>
-                <a className="press mt-2 inline-flex items-center gap-1.5 text-[14px] font-semibold text-ink underline-offset-2 hover:underline" target="_blank" rel="noreferrer"
-                  href={`https://wa.me/?text=${encodeURIComponent(`AI Munshi · GRN ${a.grn_no} · ${a.vendor} · challan ${a.challan_no} · ${a.approval.reasons.join(', ')}${a.approval.value_at_risk_inr ? ` · Rs ${a.approval.value_at_risk_inr} at risk` : ''} · ${location.origin}/pm?approval=${a.approval_id}`)}`}><Icon name="share" size={16} />Share on WhatsApp</a>
-              </div>
-            </article>
-          ))}
-        </div>
+                  </section>
+                )}
+              </>
+            )}</div>
+          </div>
+        </>
       )}
 
       {tab === 'history' && (
-        <div className="p-3">
+        <div className="mx-auto max-w-[1400px] p-3 lg:p-4">
           <div className="flex items-baseline justify-between px-1 pb-2 text-[14px]">
             <span><b className="font-semibold">{decided.length}</b> decisions</span>
             <span className="text-muted"><span className="tabular">{approvedN}</span> approved · <span className="tabular">{decided.length - approvedN}</span> rejected</span>
           </div>
-          <div className="divide-y divide-rule bg-surface">
+          <div className="divide-y divide-rule bg-surface lg:grid lg:grid-cols-2 lg:gap-px lg:divide-y-0 lg:bg-rule">
             {decided.length === 0 && <div className="p-5 text-[14px] text-muted">No decisions yet.</div>}
             {decided.map((a) => (
-              <div key={a.approval_id} className="px-4 py-3 text-[14px]">
+              <div key={a.approval_id} className="bg-surface px-4 py-3 text-[14px] lg:px-5 lg:py-4">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold">GRN #{a.grn_no} · {a.vendor.split(' ')[0]}</span>
                   <Pill tone={a.approval.status === 'approved' ? 'positive' : 'negative'}>{a.approval.status === 'approved' ? 'Approved' : 'Rejected'}{a.payment_hold ? ' · payment on hold' : ''}</Pill>
@@ -186,12 +243,12 @@ export default function PM() {
           </div>
         </div>
       )}
-      {tab === 'report' && <DailyReport />}
+      {tab === 'report' && <div className="mx-auto max-w-[1400px] lg:p-1"><DailyReport /></div>}
       {tab === 'ask' && (
-        <div className="space-y-3 p-3">
+        <div className="mx-auto max-w-[1100px] space-y-3 p-3 lg:p-4">
           <div className="cut-br bg-surface p-4">
             <h2 className="text-[17px] font-semibold">Ask about your site</h2>
-            <p className="mt-1 text-[14px] text-muted">Answers come from governed, de-identified BigQuery data through a read-only analyst that can only see <b className="font-semibold text-ink">{me.site === 'MAA-C' ? 'Chennai' : 'Pune'}</b>.</p>
+            <p className="mt-1 text-[14px] text-muted">Read-only answers from your site’s data.</p>
             <div className="mt-3 flex flex-wrap gap-2">
               {['Which vendor short-supplied most in the last 30 days?', 'Kaun sa material sabse jaldi khatam hoga?',
                 'Is mahine kitne approvals reject hue?', 'How much cement did we receive this week?'].map((ex) => (
@@ -233,7 +290,7 @@ export default function PM() {
       )}
 
       {/* bottom tab bar: four destinations, labelled */}
-      <nav className="fixed inset-x-0 bottom-0 z-20 mx-auto grid max-w-md grid-cols-4 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)]" aria-label="Sections">
+      <nav className="fixed inset-x-0 bottom-0 z-20 mx-auto grid max-w-md grid-cols-4 lg:hidden border-t border-border bg-surface pb-[env(safe-area-inset-bottom)]" aria-label="Sections">
         {TABS.map((tb) => (
           <button key={tb.key} onClick={() => setTab(tb.key)} aria-current={tab === tb.key ? 'page' : undefined}
             className={`press relative flex h-[68px] flex-col items-center justify-center gap-1 text-[12px] font-semibold ${tab === tb.key ? 'text-ink' : 'text-muted'}`}>

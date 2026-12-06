@@ -28,7 +28,8 @@ export function DailyReport() {
   }
 
   return (
-    <div className="space-y-3 p-3">
+    <div className="space-y-3 p-3 lg:grid lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start lg:gap-4 lg:space-y-0 lg:p-3">
+      <div className="space-y-3">
       <div className="flex gap-2 print:hidden">
         <Button variant="primary" size="lg" icon="report" className="flex-1" disabled={busy} onClick={build}>{busy ? 'Building the report…' : r ? 'Rebuild today’s report' : 'Build today’s report'}</Button>
         {r && <Button size="lg" icon="print" onClick={() => window.print()}>PDF</Button>}
@@ -51,7 +52,8 @@ export function DailyReport() {
           </div>
         </article>
       )}
-      {!r && !busy && <div className="cut-br bg-surface p-5 text-[14px] text-muted">No report yet today. It builds itself at 19:00, or build it now.</div>}
+      {!r && !busy && <div className="cut-br bg-surface p-5 text-[14px] text-muted">No report yet today. Auto-built at 19:00.</div>}
+      </div>
       <div className="cut-br space-y-3 bg-surface p-5 print:hidden">
         <div>
           <h3 className="text-[15px] font-semibold">Send to accounts</h3>
