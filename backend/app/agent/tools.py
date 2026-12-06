@@ -321,6 +321,29 @@ def build_tools(st: SessionState) -> list[FunctionTool]:
         return r
 
     @logged(st)
+    async def explain_policy(grn_no: int = 0) -> dict[str, Any]:
+        """Explain WHY an entry needs PM approval, was blocked or is being re-asked ("kyon approval chahiye?",
+        "rate kyun zyada hai?"), from the rate contract, PO line, delivery schedule and site limits that decided it.
+        grn_no=0 means the entry being discussed now. Say the reason and its source in one or two sentences."""
+        from sqlalchemy import select
+
+        from app.domain import policy as pol
+        from app.domain.models import GRN
+
+        async with sf() as db:
+            gid = None
+            if grn_no:
+                g = (await db.execute(select(GRN).where(GRN.grn_no == grn_no, GRN.site_id == st.site_id))
+                     ).scalar_one_or_none()
+                gid = g.id if g else None
+            else:
+                drafts = await ledger.basket(db, st.session_id)
+                gid = int(drafts[-1]["draft_id"].split("-")[1]) if drafts else st.last_delivery_id
+            if gid is None:
+                return {"ok": False, "code": "nothing_to_explain"}
+            return await pol.explain_grn(db, gid, policy().shortage_auto_accept_inr)
+
+    @logged(st)
     async def today_summary() -> dict[str, Any]:
         """Today's deliveries, pending PM approvals, attendance and petty cash for this site ('aaj kya kya aaya?')."""
         async with sf() as db:
@@ -352,5 +375,5 @@ def build_tools(st: SessionState) -> list[FunctionTool]:
         return {"ok": True, "status": "checking",
                 "say": "Tell the user in one short sentence that you are checking and will answer in a moment."}
 
-    return [read_challan, read_truck_plate, match_delivery, issue_material, commit_entry, cancel_entry, undo_last, check_approval,
+    return [read_challan, read_truck_plate, match_delivery, issue_material, explain_policy, commit_entry, cancel_entry, undo_last, check_approval,
             mark_attendance, log_expense, today_summary, ask_analyst]
