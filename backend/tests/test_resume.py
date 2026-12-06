@@ -127,3 +127,39 @@ def test_tap_confirm_needs_explicit_ids(app_client: TestClient) -> None:
         for frame in ({"type": "confirm_tap"}, {"type": "confirm_tap", "draft_id": "all"}):
             ws.send_text(json.dumps(frame))
             assert _until(ws, "error")["code"] == "confirm_needs_ids"
+
+
+class EndingRunner:
+    """The Live connection closes cleanly after one event (what ADK does when the server drops the stream)."""
+    calls: list[str | None] = []
+
+    def __init__(self, **_: Any) -> None:
+        pass
+
+    async def run_live(self, **kw: Any):  # type: ignore[no-untyped-def]
+        EndingRunner.calls.append(kw["run_config"].session_resumption.handle)
+        none = dict(error_code=None, input_transcription=None, output_transcription=None, content=None,
+                    interrupted=False, turn_complete=False, usage_metadata=None, partial=False)
+        yield SimpleNamespace(**none, live_session_resumption_update=SimpleNamespace(new_handle="h-end"))
+        if len(EndingRunner.calls) >= 2:
+            await asyncio.Event().wait()  # second stream stays up
+
+
+def test_model_stream_end_is_resumed_not_hung_up(app_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    tc = app_client
+    EndingRunner.calls = []
+    monkeypatch.setattr(live_ws, "Runner", EndingRunner)
+    tok = tc.post("/api/auth/login", json={"email": "ramesh@munshi.demo", "password": "test-demo-pw"}).json()["token"]
+    with tc.websocket_connect(f"/ws/live?greet=false&ticket={_ticket(tc, tok)}") as ws:
+        sid = _until(ws, "status")["session_id"]
+        for _ in range(40):
+            if len(EndingRunner.calls) >= 2:
+                break
+            tc.portal.call(asyncio.sleep, 0.05)  # type: ignore[union-attr]
+        assert EndingRunner.calls[:2] == [None, "h-end"]  # resumed with the handle the first stream gave
+        ws.send_text(json.dumps({"type": "confirm_tap"}))  # the socket is still alive and answering
+        assert _until(ws, "error")["code"] == "confirm_needs_ids"
+    for _ in range(50):
+        if sid in resume.RECENT:
+            break
+        tc.portal.call(asyncio.sleep, 0.05)  # type: ignore[union-attr]

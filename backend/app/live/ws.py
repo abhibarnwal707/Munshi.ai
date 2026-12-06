@@ -327,6 +327,25 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
                             source=str(m.get("source") or "client")[:32])
 
     async def downstream() -> None:
+        """If the model stream ends while the phone is still connected (the Live connection closed without an
+        error), resume the model session with the saved handle instead of hanging up on the supervisor."""
+        nonlocal q
+        restarts = 0
+        while True:
+            await model_stream()
+            if guard["ended"] or restarts >= 3:
+                return
+            restarts += 1
+            log.warning("model stream ended in session %s; resuming (%d/3, handle=%s)", sid, restarts,
+                        bool(st.resume_handle))
+            bus.publish("model_reconnect", session_id=sid, site=st.site_code, n=restarts,
+                        with_handle=bool(st.resume_handle))
+            if q.closed:
+                q = LiveRequestQueue()
+                st.queue = q
+            await asyncio.sleep(0.3)
+
+    async def model_stream() -> None:
         agent_speaking = False
         async for ev in runner.run_live(user_id=who.name, session_id=sid, live_request_queue=q,
                                         run_config=run_config(ptt, st.resume_handle)):

@@ -78,7 +78,9 @@ class Settings(BaseSettings):
     escalate_remind_minutes: int = 15  # no PM decision -> re-notify
     escalate_backup_minutes: int = 45  # still none -> backup approver + tell the supervisor
     cron_secret: str = ""  # Secret Manager munshi-cron-secret; Cloud Scheduler sends it (empty = cron endpoint off)
-    confirm_reask_seconds: float = 4.0  # read-back done, no speech for this long -> ask "haan ya nahi?" (0 = off)
+    # read-back finished PLAYING, no transcribed speech for this long -> ask "haan ya nahi?" (0 = off). 7 s covers
+    # reaction (~1 s) + "haan" (~1 s) + VAD end-of-speech (1 s) + transcription; 4 s raced the normal answer.
+    confirm_reask_seconds: float = 7.0
     confirm_reask_max: int = 2  # re-asks per read-back
     off_topic_limit: int = 3  # consecutive off-topic turns -> end session
     default_site_code: str = "PNQ-B"

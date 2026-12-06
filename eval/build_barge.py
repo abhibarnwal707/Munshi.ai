@@ -45,7 +45,8 @@ def main() -> None:
             q = int(t["qty"]) if float(t["qty"]).is_integer() else t["qty"]
             kw = {"v": t["vendor"].split()[0], "q": q, "u": t["uom"] + ("s" if lang == "en" else ""),
                   "i": t["item"], "wrong": wrong, "right": right}
-            out.append({"id": f"bi-{c['id']}", "intent": "delivery", "lang": lang, "site": c["site"],
+            # the style is part of the id: two styles may draw the same base case
+            out.append({"id": f"bi-{lang}-{c['id']}", "intent": "delivery", "lang": lang, "site": c["site"],
                         "variant": "barge", "text": main.format(**kw), "truth": t, "wrong_challan": wrong,
                         "followups": {"barge": barge.format(**kw), "confirm": confirm,
                                       "fix_challan": barge.format(**kw), "fix_qty": fixq.format(**kw)}})
