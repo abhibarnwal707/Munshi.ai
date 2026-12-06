@@ -37,6 +37,7 @@ from app.db.base import session_factory
 from app.domain import ledger
 from app.domain.models import Site
 from app.domain.relevance import is_on_topic
+from app.domain.rules import neutralize_user_text
 from app.services import quota
 from app.services.events import bus
 
@@ -138,6 +139,7 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
             kind = m.get("type")
             if kind == "text":
                 guard["last_activity"] = time.time()
+                m["text"] = neutralize_user_text(str(m.get("text", ""))[:2000])  # defuse fake server markers
                 if not is_on_topic(m["text"], names):
                     guard["off_topic"] += 1
                     await quota.record(who.id, off_topic=1)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import secrets
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -40,6 +41,7 @@ class SessionState:
     geo: dict[str, Any] | None = None
     turn_id: int = 0
     started_at: float = field(default_factory=time.time)
+    nonce: str = field(default_factory=lambda: secrets.token_hex(4))  # marks genuine server events
     usage: dict[str, int] = field(default_factory=lambda: {"input_tokens": 0, "output_tokens": 0,
                                                            "audio_in_tokens": 0, "audio_out_tokens": 0})
 
@@ -71,10 +73,14 @@ class SessionState:
         self.last_challan_photo = None
         self.last_truck = None
 
+    @property
+    def marker(self) -> str:
+        return f"[SYSTEM EVENT {self.nonce}]"
+
     def say_system(self, text: str) -> None:
         """Inject a server event into the live conversation (e.g. a PM decision) so Munshi speaks it."""
         if self.queue is not None and not self.queue.closed:
-            self.queue.send_content(types.Content(role="user", parts=[types.Part(text=f"[SYSTEM EVENT] {text}")]))
+            self.queue.send_content(types.Content(role="user", parts=[types.Part(text=f"{self.marker} {text}")]))
 
 
 # Active sessions, for routing PM decisions back to the right supervisor.
