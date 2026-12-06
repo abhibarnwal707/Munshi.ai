@@ -1,4 +1,4 @@
-// Real-voice pilot (NEXT_PHASE 2.2.4): teammates read the prompts on their own phones. Each clip is captured as
+// Real-voice pilot: teammates read the prompts on their own phones. Each clip is captured as
 // 16 kHz WAV through the same worklet as the live app and uploaded with consent. Opened via /record?k=<pilot code>.
 import { useEffect, useRef, useState } from 'react'
 import { EntryRecorder } from '../lib/offline'

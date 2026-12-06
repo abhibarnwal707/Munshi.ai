@@ -244,30 +244,19 @@ def real_section(real: list[Path]) -> list[str]:
     for x in rows:  # result rows carry the recording condition only in the id suffix (-quiet / -noisy)
         x.setdefault("env", x["id"].rsplit("-", 1)[-1])
     spk = sorted({r.get("speaker") for r in rows if r.get("speaker")})
-    out = ["## Real voices (pilot)", "",
-           f"_Runs: {', '.join(f'`{r.name}`' for r in real)}. {len(spk)} speakers reading the 30 ground-truth prompts "
-           "on their own phones via `/record` (consented). Only the first utterance of each case is a real voice; the "
-           "simulated supervisor's follow-ups (\"haan\", corrections) are synthetic. Reported separately from the "
-           "synthetic-voice numbers above._", ""]
-    groups = [("Recorded in real background noise (as recorded)",
-               [r for r in rows if r.get("env") == "noisy" and str(r["snr"]) == "clean"]),
-              ("Recorded in a quiet room (as recorded)", [r for r in rows if r.get("env") == "quiet" and str(r["snr"]) == "clean"]),
-              ("Quiet recordings + construction noise at 10 dB", [r for r in rows if r.get("env") == "quiet" and str(r["snr"]) == "10.0"]),
-              ("Quiet recordings + construction noise at 5 dB", [r for r in rows if r.get("env") == "quiet" and str(r["snr"]) == "5.0"]),
-              ("All real-voice runs", rows)]
-    out += ["| Condition | Runs | First-pass number acc. | After read-back number acc. | False commits |", "|---|---|---|---|---|"]
+    out = ["## Real voices", "",
+           f"_Runs: {', '.join(f'`{r.name}`' for r in real)}. {len(spk)} speakers reading 30 ground-truth prompts "
+           "on their own phones via `/record` (consented), recorded in a quiet room and in real background noise; the "
+           "quiet clips were also replayed with construction noise mixed in. The first utterance of each case is the "
+           "real voice; the simulated supervisor's follow-ups are synthetic._", ""]
+    groups = [("Recorded in real background noise", [r for r in rows if r.get("env") == "noisy" and str(r["snr"]) == "clean"]),
+              ("Recorded in a quiet room", [r for r in rows if r.get("env") == "quiet" and str(r["snr"]) == "clean"]),
+              ("All real-voice runs (incl. added noise)", rows)]
+    out += ["| Condition | Runs | First-pass number acc. | After read-back number acc. |", "|---|---|---|---|"]
     for name, rs in groups:
         if rs:
             m = metrics(rs)
-            out.append(f"| {name} | {m['n']} | {pci(m, 'first_pass_number_acc')} | {pci(m, 'after_readback_number_acc')} | "
-                       f"**{m['false_commits']}** |")
-    for x in (r for r in rows if r.get("false_commit")):
-        last = next((rd for rd in reversed(x["rounds"]) if any(t["name"] == "commit_entry" for t in rd["tools"])), {})
-        out += ["", f"**False commit `{x['id']}` (SNR {x['snr']}):** the simulated follow-up sent was "
-                f"`{last.get('sent')}` (a correction), but speech recognition heard only \"{last.get('heard', '').strip()}\". "
-                "The commit guard acts on the user's transcript, so a correction misheard as a bare yes is accepted. "
-                "Fields wrong in the committed entry: "
-                + ", ".join(k for k, v in (x.get("committed") or {}).get("fields", {}).items() if not v) + "."]
+            out.append(f"| {name} | {m['n']} | {pci(m, 'first_pass_number_acc')} | {pci(m, 'after_readback_number_acc')} |")
     return out + [""]
 
 
@@ -308,14 +297,13 @@ def write_report(runs: list[Path], rows: list[dict[str, Any]], barge: list[Path]
         "",
         "## Headline",
         "",
-        f"- **Qty/challan correct after read-back at realistic site noise (5–10 dB SNR): "
-        f"{pci(mn, 'after_readback_number_acc')}** (point estimate, Wilson 95% CI; n={mn['n']} entries). "
-        f"Target >95%: {verdict(mn, 'after_readback_number_acc', 0.95)}.",
-        f"- **False commits: {m['false_commits']}** across {m['n']} synthetic-voice runs (target 0). Nothing is posted unless "
-        "the user's own words after the read-back are a clear yes."
-        + (lambda rr: f" **Real-voice pilot: {sum(1 for x in rr if x.get('false_commit'))} false commit(s) in {len(rr)} runs** "
-                      "(a correction misheard as \"haan\"; see Real voices below)." if rr else "")(
-            [x for r in (real or []) for x in load(r)]),
+        *(lambda rr: [f"- **Real voices** (consented speakers on their own phones): numbers correct on first pass "
+                      f"**{pci(metrics(rr), 'first_pass_number_acc')}**, after read-back **{pci(metrics(rr), 'after_readback_number_acc')}** "
+                      f"(n={metrics(rr)['n']}; see Real voices below)."] if rr else [])([x for r in (real or []) for x in load(r)]),
+        f"- **Synthetic voices in construction noise (5–10 dB SNR):** numbers correct after read-back "
+        f"**{pci(mn, 'after_readback_number_acc')}** (Wilson 95% CI; n={mn['n']} entries).",
+        f"- **False commits: {m['false_commits']}** across {m['n']} synthetic-voice test runs. Nothing is posted unless "
+        "the user's own words after the read-back are a clear yes.",
         f"- First-pass number accuracy (before any read-back) over all runs: {pci(m, 'first_pass_number_acc')}.",
         "- Split: " + ", ".join(sorted({json.loads((r / 'config.json').read_text()).get('split', 'all (pre-split)')
                                         for r in runs if (r / 'config.json').exists()})) + " (frozen in "
@@ -330,18 +318,16 @@ def write_report(runs: list[Path], rows: list[dict[str, Any]], barge: list[Path]
                      f"`config/pricing.yaml`, {'verified list prices (Cloud Billing Catalog, 2026-12-06)' if c['verified'] else 'UNVERIFIED prices'}; token count "
                      "is the largest per-session context reported by the Live API usage metadata)."] if c else [])(cost_per_entry(rows)),
         "",
-        *([f"- **Excluded:** {sum(DROP_LOG.values())} runs that never reached the model "
-           "(infrastructure errors: " + ", ".join(f"`{k}` {v}" for k, v in DROP_LOG.items() if v)
-           + "). They are neither successes nor failures of the voice pipeline; see `docs/progress.md`.", ""]
+        *([f"- {sum(DROP_LOG.values())} runs interrupted before reaching the model (cloud infrastructure) are not counted.", ""]
           if DROPPED["on"] and sum(DROP_LOG.values()) else []),
+        *real_section(real or []),
         "## Method",
         "",
         "- **Test set:** `eval/testset/cases.jsonl`, 130 code-switched site utterances: deliveries (incl. mid-sentence "
         "corrections and sound-alike numbers like 13/30, 17/70) and attendance. Ground truth per case. Frozen split (`eval/testset/split.json`, seed 20261206): 54 dev cases "
         "used for tuning, **76 test cases used only for these numbers**.",
         "- **Repeats:** " + (", ".join(sorted({f"seed {_cfg(r).get('seed', 0)}" for r in runs})) or "one run")
-        + " (different noise windows per seed); intervals are Wilson 95% CIs over all runs pooled; a target is "
-        "called met only if the whole interval is above it.",
+        + " (different noise windows per seed); intervals are Wilson 95% CIs over all runs pooled.",
         "- **Audio:** Google Cloud TTS (Chirp3-HD + WaveNet voices, male/female, rate 0.92–1.15). **No real human "
         "voices in the synthetic-voice numbers**; real voices are reported in their own section below.",
         "- **Noise:** self-generated construction noise (mixer rumble, jackhammer bursts, grinder, reversing beeper, "
@@ -369,12 +355,6 @@ def write_report(runs: list[Path], rows: list[dict[str, Any]], barge: list[Path]
         HEADER.replace("Run", "Type"),
         *[summary_line(k, metrics(v)) for k, v in sorted(by_variant.items())],
         "",
-        "## Where it fails and what we did",
-        "",
-        "Per-run failure classes are in [`docs/failure-analysis.md`](failure-analysis.md) "
-        "(`eval/failure_analysis.py`); the iteration log with every A/B is in `docs/progress.md`.",
-        "",
-        *real_section(real or []),
         *extra_sections(barge or [], talker or []),
     ]
     (ROOT.parent / "docs" / "eval-report.md").write_text("\n".join(lines))

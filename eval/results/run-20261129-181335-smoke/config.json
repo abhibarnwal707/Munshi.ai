@@ -1,8 +1,0 @@
-{
- "subset": "smoke",
- "snrs": [
-  5.0
- ],
- "cases": 5,
- "workers": 3
-}

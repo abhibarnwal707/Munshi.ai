@@ -1,4 +1,4 @@
-"""Offline queue (NEXT_PHASE 3.1): uploads are idempotent, become DRAFTS only, and are posted only after the
+"""Offline queue: uploads are idempotent, become DRAFTS only, and are posted only after the
 normal confirmation in the next live session."""
 
 import io

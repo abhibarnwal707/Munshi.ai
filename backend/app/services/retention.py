@@ -1,4 +1,4 @@
-"""Data retention (NEXT_PHASE Phase 5, DPDP Act 2023 basics: purpose limitation, storage limitation).
+"""Data retention.
 
 - Voice transcripts kept as GRN evidence: removed after TRANSCRIPT_DAYS (the GRN itself, the photo, GPS and the
   fact that it was confirmed by voice or tap stay, because they are needed for disputes and audit).

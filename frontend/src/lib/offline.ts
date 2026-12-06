@@ -1,4 +1,4 @@
-// Offline capture queue (NEXT_PHASE 3.1): entries recorded with no network live in IndexedDB until they upload.
+// Offline capture queue: entries recorded with no network live in IndexedDB until they upload.
 // The server turns each one into DRAFTS only; nothing is posted until the supervisor confirms by voice or tap.
 import { api } from './api'
 

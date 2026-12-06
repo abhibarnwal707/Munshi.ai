@@ -1,4 +1,4 @@
-"""Daily bilingual site report (NEXT_PHASE 3.4; CLAUDE.md criterion 16).
+"""Daily bilingual site report.
 
 Every number comes from SQL (`facts`). Gemini Flash only writes the prose, in English and the site's language.
 Before a report is accepted, every number in the prose is parsed back out and checked against the SQL facts; if

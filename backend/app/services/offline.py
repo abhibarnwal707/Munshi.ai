@@ -1,4 +1,4 @@
-"""Offline entries (NEXT_PHASE 3.1): audio (+ challan photo) recorded with no network, uploaded later.
+"""Offline entries: audio (+ challan photo) recorded with no network, uploaded later.
 
 Gemini Flash turns the recording into structured JSON; the SAME deterministic rules (match_delivery,
 prepare_attendance, prepare_expense) then create DRAFTS under a per-user holding session ("OFF-u<id>"). Nothing is

@@ -1,4 +1,4 @@
-"""Instant greeting (NEXT_PHASE 4.2): a short Cloud TTS clip built from the same facts the model would use (name,
+"""Instant greeting: a short Cloud TTS clip built from the same facts the model would use (name,
 today's expected trucks), cached per text. The phone plays it the moment the mic is tapped while the Live session
 warms up (4-5 s on a cold start), and the model is told not to greet again."""
 

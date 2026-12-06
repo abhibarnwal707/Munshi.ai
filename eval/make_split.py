@@ -1,4 +1,4 @@
-"""Freeze a dev / test split of eval/testset/cases.jsonl (NEXT_PHASE working rule 3).
+"""Freeze a dev / test split of eval/testset/cases.jsonl.
 
 dev  = iterate on prompts, VAD and the guard;  test = reported numbers only, never tuned on.
 Stratified by (lang, intent, variant) with a fixed seed, so every language and variant is in both halves.

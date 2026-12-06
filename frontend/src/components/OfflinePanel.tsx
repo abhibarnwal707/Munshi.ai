@@ -1,4 +1,4 @@
-// Offline mode (NEXT_PHASE 3.1): record each entry (voice + optional challan photo + GPS) into IndexedDB.
+// Offline mode: record each entry (voice + optional challan photo + GPS) into IndexedDB.
 // On reconnect the queue uploads; the server makes drafts that still need a spoken or tapped "haan".
 import { useEffect, useRef, useState } from 'react'
 import { CameraOverlay } from './Camera'

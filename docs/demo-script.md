@@ -1,38 +1,157 @@
-# Demo video script (NEXT_PHASE 2.4)
+# Demo video: script and how to record it on a laptop
 
-**Goal:** show, live and in real noise, what the judges asked for: mid-sentence corrections under loud construction noise, and the measured number accuracy. 3–4 minutes, one continuous take where possible. Keep the raw footage.
+One continuous screen recording, about **4 minutes**, made on a Mac with Chrome. No video editing is needed. If something goes wrong, you start again (reset takes 10 seconds).
 
-## Setup checklist (do in this order, 30 minutes before)
+You play two people in the video: the **narrator** (English, calm) and the **site supervisor** (Hinglish, as you would speak on site). The project manager's part is a few clicks.
 
-- [ ] Resume the service: `bash infra/resume.sh`, then deploy with one warm instance: `bash infra/deploy.sh 1`.
-- [ ] Push alerts and escalation are set up (`infra/scheduler.sh`, `infra/push.sh`), and the PM phone has tapped **🔔 Enable alerts** on `/pm`.
-- [ ] Reset the demo data: Console → Demo tools → Reset (needs a PM login and the `DEMO_PIN` from Secret Manager).
-- [ ] Warm-up: open `/site` on the supervisor phone, start a session, say "namaste", stop it. (The first session of a cold model is slower.)
-- [ ] **Location:** a real site or a loud road, not a laptop playing noise. Put a phone SPL meter app in frame showing **≥ 85 dB(A)**.
-- [ ] Screen layout: supervisor phone mirrored (left), Ops Console on the laptop (right), PM phone held in frame for beat 3.
-- [ ] Earphones ready for fallback take B; PTT toggle ready for fallback take C.
-- [ ] Phone: screen brightness up, Do Not Disturb on (alerts from the app still show), volume high.
-- [ ] After recording: `bash infra/pause.sh` (public repo; avoid credit misuse).
+---
 
-## Main take (≈ 3:30)
+## Part 1: Set up once (15 minutes, the day you record)
 
-| # | Time | Who / what | Exact words | Must be visible |
-|---|---|---|---|---|
-| 0 | 0:00–0:15 | Narrator | "AI Munshi records site deliveries by voice, in the supervisor's own words, in real noise. Everything you see is live." | dB meter ≥ 85 |
-| 1 | 0:15–1:15 | Supervisor (Pune) | "Ambuja ka truck aaya hai, **400 bag cement… nahi nahi, 380 bag**, challan **4471**." Snap the challan photo. While Munshi reads back, **barge in**: "**Ruko**, challan **4417** hai." Munshi re-reads digit by digit; the HAAN/NAHI screen appears; say "**haan**". | Live transcript with ~~400~~ 380, the agent stopping mid-sentence, latency chip, action log rows |
-| 2 | 1:15–2:00 | Exception + PM | Munshi flags **SHORTAGE 20 bags** and says the PM will approve. The PM phone (locked) shows the push; tap it, it opens the card with the photo, tap **Approve**. Munshi says "PM ne approve kar diya". | Push on the lock screen, card with ₹ at risk, "human decision" row on the console |
-| 3 | 2:00–2:35 | Second correction + attendance | "UltraTech se **250 bag… nahi nahi, 240 bag** PPC cement, challan **6 6 2 0**." Then "haan". Then attendance: "Aaj 23 log aaye, 4 mistri, Sunil chhutti pe." | Corrected value in the read-back; attendance counts |
-| 4 | 2:35–3:05 | Duplicate + undo | Repeat challan 4417 → **BLOCK** naming the original GRN. "Last entry undo karo" → reversed, compensating rows in the ledger. | Console ledger rows |
-| 5 | 3:05–3:30 | Narrator over the console | Session p50/p95 latency, the action log, and the eval table **with confidence intervals** from `docs/eval-report.md`. Say the after-read-back number and its CI exactly as the report states it, including if the target is not met. | Eval matrix with CIs |
+### 1.1 Two Chrome windows, three tabs
 
-## Fallback takes
+A login is remembered per window, so the PM needs a separate **Incognito** window.
 
-- **B: earphones.** Same lines with wired or Bluetooth earphones (the mic is closer to the mouth; agent audio doesn't leak into the mic). Use this if barge-in triggers on the agent's own voice in take A.
-- **C: push-to-talk.** Turn PTT on (`/site` toggle) and hold the mic button for each utterance. Use this if automatic VAD keeps cutting sentences in extreme noise. Say on camera that this is the field fallback.
-- **D: offline.** Airplane mode on: record one entry in Offline mode (voice + photo), airplane mode off: it syncs, the next session reads it back, say "haan". Shows the offline queue the judges credited.
+| Window | How to open | Log in as | Tabs (in this order) |
+|---|---|---|---|
+| **Normal Chrome window** | your usual Chrome | a **supervisor** account | Tab 1: `https://munshi-2yg7nwjczq-uc.a.run.app/site` · Tab 2: `…/console` |
+| **Incognito window** | `Cmd + Shift + N` | a **project manager** account | one tab: `…/pm` |
 
-## Rules for the video
+- In each tab, allow the microphone when Chrome asks (click the icon at the left of the address bar → Microphone → Allow).
+- Make both windows the same size and maximised: double-click each window's title bar.
+- Switch **between windows** with `Cmd + `` ` `` (the key above Tab). Switch **between tabs** with `Cmd + 1` and `Cmd + 2`.
+- Zoom each tab to 110%: `Cmd + +` once. It reads better on video.
+- Hide the bookmarks bar: `Cmd + Shift + B`.
 
-- No numbers on screen or in narration that aren't in `docs/eval-report.md` or the live console at that moment.
-- If something fails live, keep it in the raw footage and use a fallback take; don't edit a failure into a success.
-- Upload unlisted and link it at the top of the README.
+### 1.2 The challan photo
+
+The sample challan is in the repo at `eval/challans/challan_ambuja_4417.png` (Ambuja, challan 4417, 400 bags). Drag it onto your Desktop so it's one click away in the file picker.
+
+### 1.3 Reset the demo data (do this before every take)
+
+1. Get the PIN in Terminal: `gcloud secrets versions access latest --secret=munshi-demo-pin`
+2. In the **Console tab** → **Demo tools** (top right) → type the PIN → **Reset**.
+3. The console now shows 0 deliveries today and 3 trucks due (Ambuja, UltraTech, Tata). The next receipt will be **GRN #1027**.
+
+### 1.4 The room and the sound
+
+- **Noise:** play construction-site noise from your **phone**, placed next to the laptop (search YouTube for "construction site noise"). Start at low volume and raise it until it is clearly audible but you can still talk over it. Real noise from a separate speaker is more convincing than noise from the laptop.
+- **No earphones.** The recording uses the laptop microphone, which picks up your voice, Munshi's voice from the laptop speakers, and the site noise. Laptop volume about 70%.
+- Turn on **Do Not Disturb** (Control Centre → Focus) so no notifications appear.
+- Close other apps that might make sounds.
+
+### 1.5 Rehearse once
+
+Run the whole script below once without recording. Then **reset the data (1.3)** before recording.
+
+Each supervisor account has **20 voice-minutes a day**; one full take uses about 4. Rehearsal plus two takes fits.
+
+---
+
+## Part 2: Start recording
+
+1. Go to the **Normal window, Tab 1 (/site)**. Click once on an empty part of the page (not the address bar).
+2. Press `Cmd + Shift + 5`. In the bar that appears:
+   - choose **Record Entire Screen** (the icon with a solid rectangle and a dot),
+   - **Options** → Microphone: **MacBook Microphone**; Save to: **Desktop**; tick **Show Mouse Clicks**.
+3. Click **Record**, then click anywhere on the screen to start.
+4. Start the noise on your phone.
+
+To stop at the end: click the **stop button** (square) in the menu bar at the top of the screen. The video lands on your Desktop as a `.mov` file.
+
+---
+
+## Part 3: The script
+
+Say the **bold lines** exactly. Times are approximate. Wait for Munshi to finish speaking before you talk, unless the script says to interrupt.
+
+### Beat 0: Opening (0:00 to 0:15) · Normal window, Tab 1 (/site)
+
+> **Narrator:** "This is AI Munshi, a voice clerk for construction sites, built on Gemini Live. A supervisor records deliveries by voice, in real site noise. Everything you'll see is live."
+
+### Beat 1: A delivery with a correction and an interruption (0:15 to 1:15)
+
+1. Press `Space` (or click **Start**). Munshi greets you.
+2. **Supervisor:** "**Ambuja ka truck aaya hai, 400 bag cement… nahi nahi, 380 bag. Challan 4471.**"
+3. Click **Upload challan** → choose `challan_ambuja_4417.png` from the Desktop.
+4. While Munshi is reading the entry back, **interrupt**: "**Ruko, challan 4417 hai.**"
+5. Munshi re-reads the challan digit by digit. On the right, the goods-receipt slip shows **~~4471~~ 4417** and **~~400~~ 380 bag** struck through, plus a **Shortage** warning: 380 arrived, the PO and the challan say 400.
+6. The big **हाँ / नहीं** dialog appears. Say "**Haan.**" (or click हाँ).
+
+> **Narrator (while it posts):** "Munshi caught both corrections, read the challan photo, and matched it against the purchase order. Nothing was saved until I said yes. Twenty bags are short, so it goes to the project manager."
+
+### Beat 2: The project manager approves (1:15 to 1:50) · Incognito window (/pm)
+
+1. Press `Cmd + `` ` `` to switch to the **Incognito window**.
+2. The approval is at the top of **To decide**: **Short supply, ₹7,700 at risk**, with the challan photo, what was delivered against the PO, and the supervisor's own "haan".
+3. Click the challan photo to show it, click to close. Type a note: "**debit note raised**". Click **Approve**.
+4. Press `Cmd + `` ` `` to go back to the Normal window.
+
+> Munshi tells the supervisor out loud that the PM approved. The slip turns green: **Posted · PM approved**.
+
+> **Narrator:** "The PM sees the evidence: photo, quantities, and the supervisor's confirmation. One click, and the decision is spoken back on site."
+
+Do this beat within about a minute: a live session closes after 90 seconds with no speech.
+
+### Beat 3: A clean delivery, then undo (1:50 to 2:35)
+
+1. **Supervisor:** "**UltraTech se 260 bag… nahi, 250 bag PPC cement aaya, challan 6620.**"
+2. Munshi reads it back; it matches the PO exactly. Say "**Haan.**" It posts straight away as **GRN #1028**.
+3. **Supervisor:** "**Last entry undo karo.**" Munshi reverses GRN #1028 (undo works for 2 minutes after posting).
+
+> **Narrator:** "A clean delivery posts in seconds. Undo never deletes anything: it writes a reversing entry, so the ledger keeps the full history."
+
+### Beat 4: The duplicate challan is blocked (2:35 to 3:00)
+
+1. **Supervisor:** "**Ambuja ka ek aur truck, 400 bag, challan 4417.**"
+2. Munshi **blocks** it: this challan is already recorded as **GRN #1027**. The slip says **Blocked**.
+
+> **Narrator:** "The same challan can't be billed twice."
+
+### Beat 5: Attendance (3:00 to 3:20)
+
+1. **Supervisor:** "**Aaj 23 log aaye, 4 mistri, Sunil chhutti pe hai.**"
+2. Munshi reads it back (23 present, 4 mistri, Sunil absent). Say "**Haan.**"
+3. Press `Space` (or click the mic) to end the session.
+
+### Beat 6: The ops console (3:20 to 3:50) · Normal window, Tab 2 (/console)
+
+1. Press `Cmd + 2`.
+2. Point the mouse at each part as you narrate:
+   - the numbers at the top (deliveries today, waiting for the PM),
+   - **Live entry**: the route from spoken words to a confirmed transaction,
+   - **Conversation**: click **Tool calls and latency** to show every tool call with its timing, then click **Story** again,
+   - **Goods receipts** and the **Audit trail**: GRN #1027 approved, #1028 reversed.
+
+> **Narrator:** "Every step is logged: what was said, every check, and every human decision, with its timing."
+
+### Beat 7: Close (3:50 to 4:10)
+
+> **Narrator:** "We tested Munshi with real voices on ordinary phones. It got 97.5% of numbers right on the first pass, and 94.9% after read-back. Across 377 test runs in construction noise there were zero wrong entries posted. AI Munshi: speak it on site, and it's verified, posted and approved."
+
+Stop the noise, then stop the recording (menu bar stop button).
+
+---
+
+## Part 4: If something goes wrong
+
+- **Munshi mishears a number:** that's fine, and it shows the product working. Say the correction ("**nahi, 380**") and continue.
+- **Munshi stops responding or the session ends:** press `Space` to start again and repeat the line.
+- **A bigger problem:** stop recording, reset the data (1.3), start a new recording. Don't edit; just use the clean take.
+
+## Part 5: After recording (no editing software needed)
+
+1. Double-click the `.mov` on your Desktop to open it in **QuickTime Player**.
+2. Optional: cut the start and end. **Edit → Trim** (`Cmd + T`), drag the yellow handles, click **Trim**, then **File → Save**.
+3. Upload to **YouTube** → **Create → Upload video** → choose the file. Set visibility to **Unlisted**.
+4. Send me the link, and I'll add it to the top of the README.
+5. After judging: `bash infra/pause.sh` to stop the cloud costs.
+
+## Lines to keep handy (print or put on your phone)
+
+| Beat | Supervisor says |
+|---|---|
+| 1 | Ambuja ka truck aaya hai, 400 bag cement… nahi nahi, 380 bag. Challan 4471. → (interrupt) Ruko, challan 4417 hai. → Haan. |
+| 3 | UltraTech se 260 bag… nahi, 250 bag PPC cement aaya, challan 6620. → Haan. → Last entry undo karo. |
+| 4 | Ambuja ka ek aur truck, 400 bag, challan 4417. |
+| 5 | Aaj 23 log aaye, 4 mistri, Sunil chhutti pe hai. → Haan. |

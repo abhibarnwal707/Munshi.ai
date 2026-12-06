@@ -63,7 +63,7 @@ export default function Site() {
       headset.current = ds.some((d) => d.kind === 'audioinput' && /bluetooth|headset|airpods|earphone|buds|hands-free/i.test(d.label))
     }).catch(() => {})
   }, [status])
-  const toolTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined) // NEXT_PHASE 4.1: no dead air
+  const toolTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined) // no dead air while a check runs
   const [tools, setTools] = useState<ToolRow[]>([])
   const [latency, setLatency] = useState<number | null>(null)
   const [lats, setLats] = useState<number[]>([])
@@ -189,7 +189,7 @@ export default function Site() {
     return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); client.current?.stop() }
   }, [])
 
-  // Instant greeting (NEXT_PHASE 4.2): play a cached TTS clip on tap while the Live session warms up (4-5 s cold).
+  // Instant greeting: play a cached TTS clip on tap while the Live session warms up (4-5 s cold).
   async function playGreeting(t0: number): Promise<boolean> {
     const ctl = new AbortController()
     const timer = setTimeout(() => ctl.abort(), 1500) // too slow: let the model greet instead (never both)
@@ -267,6 +267,12 @@ export default function Site() {
     window.addEventListener('keydown', down); window.addEventListener('keyup', up)
     return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up) }
   })
+
+  // laptops: pick the challan from a file instead of a webcam auto-snap
+  const touch = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches
+  const filePick = useRef<HTMLInputElement>(null)
+  const [fileKind, setFileKind] = useState<'challan' | 'truck'>('challan')
+  const pickPhoto = (kind: 'challan' | 'truck') => { if (touch) { setCamera(kind); return } setFileKind(kind); filePick.current?.click() }
 
   const notices = (status === 'reconnecting' || !online || queued > 0 || notice || (loud && status === 'ready')) && (
     <div className="space-y-2">
@@ -451,8 +457,8 @@ export default function Site() {
                 <div className="text-[13px] text-muted">{live ? (ptt ? 'Hold Space while you speak' : 'Space to end') : 'or press Space'}</div>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Button size="sm" icon="keyboard" onClick={() => setTyping((v) => !v)} className={typing ? 'border-ink' : ''}>Type</Button>
-                  <Button size="sm" icon="camera" disabled={!live} onClick={() => setCamera('challan')}>Challan</Button>
-                  <Button size="sm" icon="truck" disabled={!live} onClick={() => setCamera('truck')}>Truck</Button>
+                  <Button size="sm" icon="file" disabled={!live} onClick={() => pickPhoto('challan')}>Upload challan</Button>
+                  <Button size="sm" icon="truck" disabled={!live} onClick={() => pickPhoto('truck')}>Truck photo</Button>
                 </div>
               </div>
             </div>
@@ -488,7 +494,8 @@ export default function Site() {
           onYes={() => { client.current?.json({ type: 'confirm_tap', draft_ids: awaitIds }); setAwaitIds([]) }}
           onNo={() => { client.current?.json({ type: 'reject_tap' }); setAwaitIds([]) }} />
       )}
-      {camera && <CameraOverlay kind={camera} auto={true} onCapture={onPhoto} onClose={() => setCamera(null)} />}
+      {camera && <CameraOverlay kind={camera} auto={touch} onCapture={onPhoto} onClose={() => setCamera(null)} />}
+      <input ref={filePick} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onPhoto(f, fileKind) }} />
     </div>
   )
 }

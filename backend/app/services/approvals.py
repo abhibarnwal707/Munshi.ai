@@ -69,7 +69,7 @@ async def decide(approval_id: int, decision: str, by: str, note: str | None, by_
     return r
 
 
-# ---------------------------------------------------------------- alerts + escalation (NEXT_PHASE 3.2)
+# ---------------------------------------------------------------- alerts + escalation
 
 async def approver_ids(db: Any, site_id: int, backup: bool = False) -> list[int]:
     from sqlalchemy import select

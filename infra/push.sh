@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PM alerts with the tab closed + escalation (NEXT_PHASE 3.2). Run once after infra/scheduler.sh (needs the cron
+# PM alerts with the tab closed + escalation. Run once after infra/scheduler.sh (needs the cron
 # secret and Cloud Scheduler). Ask before running: it changes the live service.
 #  1. VAPID key pair for Web Push -> Secret Manager (munshi-vapid-public / munshi-vapid-private) -> Cloud Run env
 #  2. Cloud Scheduler job every 5 min -> POST /api/approvals/escalation-sweep (remind at 15 min, backup at 45 min)

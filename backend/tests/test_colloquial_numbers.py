@@ -1,4 +1,4 @@
-"""Colloquial Hindi quantities (NEXT_PHASE 2.3) and approximate quantities that must be re-asked, never posted."""
+"""Colloquial Hindi quantities and approximate quantities that must be re-asked, never posted."""
 
 from decimal import Decimal
 

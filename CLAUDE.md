@@ -34,7 +34,7 @@ Everything in this plan bends toward making that demonstration undeniable and ba
 
 These are not optional.
 
-1. **Plan before you build.** At the start of each phase (Section 12), write a short plan in `docs/progress.md`: what you'll build, the files you'll touch, and how you'll test it. Then build. Then tick it off with evidence (test output, a screenshot path, or a measured number).
+1. **Plan before you build.** At the start of each phase (Section 12), write a short plan in `docs/internal/progress.md` (local, gitignored): what you'll build, the files you'll touch, and how you'll test it. Then build. Then tick it off with evidence (test output, a screenshot path, or a measured number).
 2. **Verify every Google API detail against current docs before coding against it.** Model IDs, SDK method names and Live API config fields change often. Your training data may be stale. Check:
    - Vertex AI Live API: https://cloud.google.com/vertex-ai/generative-ai/docs/live-api
    - ADK Gemini Live API Toolkit (bidi-streaming): https://adk.dev/streaming/dev-guide/part1
@@ -91,9 +91,9 @@ The prototype is evaluated against PS2's requirements plus the shortlisting feed
 - #7 exceptions: 13 rule types incl. `DUPLICATE_PHOTO`, approximate quantities → CLARIFY (`tests/test_colloquial_numbers.py`).
 - #8 HITL: Web Push alerts + escalation to a backup approver (`tests/test_escalation.py`, `infra/push.sh`).
 - #9 transaction safety: guard table `tests/data/confirmations.jsonl` (192 cases), injection tests, atomic GRN numbering, undo of any entry, offline entries become drafts only.
-- #11 field resilience: confirmation mode (HAAN/NAHI + one-word re-ask), resampler fix with tests, reconnect/resume, offline capture, loud-site hint, failure analysis `docs/failure-analysis.md`.
+- #11 field resilience: confirmation mode (HAAN/NAHI + one-word re-ask), resampler fix with tests, reconnect/resume, offline capture, loud-site hint; failure analysis kept locally in `docs/internal/` (gitignored).
 - #13 latency: split into wait-for-end / tool / model (`latency_split`), instant greeting clip.
-- #15 accuracy: frozen dev/test split, Wilson CIs, 3 seeds on the test split, competing-talker condition (`docs/eval-report.md`).
+- #15 accuracy: frozen dev/test split, Wilson CIs, 3 seeds on the test split, real-voice results (`docs/eval-report.md`).
 - #16 bonus: daily bilingual report with every number verified against the ledger (`tests/test_daily_report.py`).
 - Security/data: `docs/security.md`; architecture as deployed: `docs/architecture.md`.
 
@@ -400,7 +400,7 @@ Looker Studio dashboard: latency distribution, completion funnel, exceptions by 
 Priority legend: **[MUST]** = required for the demo/judging · **[SHOULD]** = strongly expected (promised in the deck) · **[COULD]** = stretch.
 
 **P0 – Setup [MUST]**
-- Repo skeleton (Section 14), `.gitignore`, `README.md`, `docs/progress.md`, `docs/decisions.md`.
+- Repo skeleton (Section 14), `.gitignore`, `README.md`, `docs/internal/progress.md` (local, gitignored), `docs/decisions.md`.
 - `infra/setup.sh`: enable the APIs (Vertex AI, Cloud Run, Cloud SQL Admin, Firestore, Pub/Sub, Workflows, Cloud Storage, BigQuery, Secret Manager, Cloud Build, Discovery Engine/Vertex AI Search, Text-to-Speech), create the service accounts with least-privilege roles, create the buckets, the Firestore DB, the Pub/Sub topic and the BigQuery dataset.
 - **Billing budget + alerts** at 50/80/100% (Section 13).
 - Verify access to `gemini-3.8-live` with a 20-line Python smoke test (text in, audio out). ✅ Acceptance: smoke test prints the session setup and saves a WAV reply.
@@ -502,7 +502,7 @@ ai-munshi/
 │   ├── workflows/escalation.yaml
 │   └── cloudbuild.yaml
 └── docs/
-    ├── progress.md            # phase plans + evidence (keep updated)
+    ├── internal/progress.md   # phase plans + evidence (local, gitignored)
     ├── decisions.md           # ADR-style log of choices and doc discrepancies
     ├── architecture.md
     ├── demo-script.md
@@ -559,7 +559,7 @@ ai-munshi/
 1. Read this file fully. Ask the user for: the **GCP project ID**, the **billing budget amount**, whether they have **Gemini Enterprise access**, the **prototype submission deadline**, and the team's **languages for real voice recordings**.
 2. Fetch and skim the current docs listed in Section 1.2. Record the model IDs, config field names and audio formats you confirmed in `docs/decisions.md`.
 3. Do P0, including the `gemini-3.8-live` smoke test. Report the result to the user before moving on.
-4. Proceed phase by phase, updating `docs/progress.md` with evidence at each acceptance criterion.
+4. Proceed phase by phase, updating `docs/internal/progress.md` (local, gitignored) with evidence at each acceptance criterion.
 
 ---
 

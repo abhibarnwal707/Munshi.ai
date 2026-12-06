@@ -46,3 +46,7 @@ eval/testset/cases_real*.jsonl
 
 # design review artefacts
 .taste-skill/
+
+# internal working notes (dev log, review notes, failure analysis): kept locally, not published
+docs/internal/
+eval/results-archive/

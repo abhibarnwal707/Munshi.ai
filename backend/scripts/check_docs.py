@@ -1,9 +1,9 @@
-"""Fail CI when the docs drift from what the repo measures (NEXT_PHASE Phase 6).
+"""Fail CI when the docs drift from what the repo measures.
 
 Checks:
 1. README's "Backend tests | **N passing**" equals the number pytest collects.
 2. Every accuracy figure with a confidence interval in README ("91.7% [87.2, 94.7]") appears verbatim in
-   docs/eval-report.md or docs/progress.md, which are generated from or logged against real eval runs.
+   docs/eval-report.md, which eval/report.py generates from real eval runs.
 3. Every eval run id mentioned in README (run-YYYYMMDD-HHMMSS-...) exists under eval/results/.
 Run: cd backend && uv run python scripts/check_docs.py
 """
@@ -27,7 +27,7 @@ def collected() -> int:
 
 def main() -> int:
     readme = (ROOT / "README.md").read_text()
-    evidence = (ROOT / "docs" / "eval-report.md").read_text() + (ROOT / "docs" / "progress.md").read_text()
+    evidence = (ROOT / "docs" / "eval-report.md").read_text()
     errors = []
     m = re.search(r"Backend tests \| \*\*(\d+) passing\*\*", readme)
     n = collected()
@@ -37,7 +37,7 @@ def main() -> int:
         errors.append(f"README says {m.group(1)} backend tests, pytest collects {n}")
     for fig in sorted(set(re.findall(r"\d+(?:\.\d+)?% \[\d+(?:\.\d+)?, \d+(?:\.\d+)?\]", readme))):
         if fig not in evidence:
-            errors.append(f"README figure {fig!r} is not in docs/eval-report.md or docs/progress.md")
+            errors.append(f"README figure {fig!r} is not in docs/eval-report.md")
     for run in sorted(set(re.findall(r"run-\d{8}-\d{6}[\w-]*", readme))):
         if not (ROOT / "eval" / "results" / run).exists():
             errors.append(f"README cites {run}, which is not in eval/results/")

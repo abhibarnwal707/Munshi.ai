@@ -99,7 +99,7 @@ class NoiseSource:
 
 
 class SumSource:
-    """Site noise plus a competing talker (NEXT_PHASE 2.2.2): both keep playing after the speech."""
+    """Site noise plus a competing talker: both keep playing after the speech."""
 
     def __init__(self, *sources: NoiseSource) -> None:
         self.sources = sources

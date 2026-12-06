@@ -1,4 +1,4 @@
-"""PM alerts + escalation (NEXT_PHASE 3.2): a new approval alerts the site PM; undecided approvals are re-notified,
+"""PM alerts + escalation: a new approval alerts the site PM; undecided approvals are re-notified,
 then escalated to the backup approver, who can see and decide that approval and only that."""
 
 from datetime import UTC, datetime, timedelta

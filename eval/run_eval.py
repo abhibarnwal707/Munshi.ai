@@ -226,7 +226,7 @@ async def run_job(case: dict[str, Any], snr: float | None, port: int, bank: np.n
             return np.clip(x + noise.take(len(x)), -1, 1) if noise is not None else x
 
         async def barge_round() -> list[dict[str, Any]]:
-            """Wrong challan, then interrupt the agent's read-back with the right one (NEXT_PHASE 2.2.6)."""
+            """Wrong challan, then interrupt the agent's read-back with the right one."""
             lead = np.zeros(int(0.3 * SR), dtype=np.float32)
             state["first_audio"], state["audio_bytes"], state["interrupted_at"] = None, 0, None
             await stream(noisy(np.concatenate([lead, clip(case["id"], "main")])))

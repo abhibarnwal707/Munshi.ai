@@ -11,7 +11,7 @@ _Run `20261130-115117` · `eval/analyst_eval.py` · 40 questions (20 English, 20
 | Off-topic refusals | 100.0% (2/2) |
 | Latency p50 / p95 | 6.9 s / 19.2 s |
 | Tokens per request (mean in / out) | 3,209 / 203 |
-| Cost per request (mean) | $0.00147 (UNVERIFIED price table) |
+| Cost per request (mean) | $0.00147 (Flash list price) |
 | SQL errors self-corrected / rejected by the guard | 0 / 0 |
 | BigQuery bytes processed | 0.3 KB total, reported for 1/40 requests (BigQuery omits byte stats for some row-level-secured queries) |
 

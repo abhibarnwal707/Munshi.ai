@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Daily bilingual site report at 19:00 IST (NEXT_PHASE 3.4) via Cloud Scheduler -> POST /api/reports/daily/run.
+# Daily bilingual site report at 19:00 IST via Cloud Scheduler -> POST /api/reports/daily/run.
 # Creates a random cron secret in Secret Manager, gives it to the Cloud Run service, and creates the job.
 # Costs: Cloud Scheduler (3 free jobs per billing account) + one Flash call per site per day.
 # Usage: bash infra/scheduler.sh        (run once, after infra/deploy.sh; ask before running: it changes the service)

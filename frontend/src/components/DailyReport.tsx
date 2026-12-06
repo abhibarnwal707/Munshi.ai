@@ -1,4 +1,4 @@
-// Daily bilingual site report (NEXT_PHASE 3.4): numbers from the ledger, prose by Gemini Flash, every number
+// Daily bilingual site report: numbers from the ledger, prose by Gemini Flash, every number
 // re-checked against the ledger before it is shown. Print / Save as PDF uses the browser's print dialog.
 import { useEffect, useState } from 'react'
 import { api } from '../lib/api'

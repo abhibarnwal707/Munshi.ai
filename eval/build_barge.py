@@ -1,4 +1,4 @@
-"""Barge-in cases (NEXT_PHASE 2.2.6): the supervisor states a WRONG challan, then interrupts Munshi's read-back with
+"""Barge-in cases: the supervisor states a WRONG challan, then interrupts Munshi's read-back with
 the right one ("ruko, challan 4417 hai"). Measures how fast the agent stops talking and whether the CORRECTED
 value is the one committed. Vendors / items / quantities come from real delivery cases (valid open POs).
 Output: eval/testset/barge.jsonl (ids bi-*). Audio: `python eval/tts_gen.py --cases eval/testset/barge.jsonl`.
