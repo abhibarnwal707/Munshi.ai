@@ -134,7 +134,7 @@ Do Part 3 once without recording, then 1.8 again, then record. Each supervisor a
 
 | Where | What |
 |---|---|
-| Top bar | AI MUNSHI logo, "Tower B · Pune", "Ramesh Kulkarni"; at right the status: **Not started**, **Live** or **Paused** |
+| Top bar | AI MUNSHI logo, "Tower B · Pune", "Ramesh Kulkarni"; at right the status: **Not started**, **Ready** (session on, not listening), **Live** (listening, while Space is held) or **Paused** |
 | Left, large | the **conversation**: your words in white bubbles, Munshi's in black |
 | Right column, top | **Current entry**: the read-back slip, with **हाँ · Save** and **नहीं** buttons at the bottom. They're grey while Munshi reads back and turn active when Munshi asks "Confirm karoon?" |
 | Right column, middle | **Checks**, **Due today**, **Recent receipts** |
@@ -172,7 +172,7 @@ Do Part 3 once without recording, then 1.8 again, then record. Each supervisor a
    - **You'll see:** "Challan photo ready. Munshi will read it when you start."
 3. Click on the empty conversation area. **Tap** `Space` once to start.
    - **You'll hear:** "Namaste Ramesh ji. Aaj 3 truck aane hain. Boliye."
-   - **You'll see:** the status turns **Live**; Munshi reads the photo in the background.
+   - **You'll see:** the status shows **Ready** (green dot); Munshi reads the photo in the background. The mic button stays dark: it turns **red and pulses only while you hold Space**.
 4. 🗣 **NARRATOR:** "But the supervisor has counted the bags coming off the truck."
 5. 🎙 **HOLD SPACE:** "**Ambuja ka truck aaya hai. Challan pe 400 bag likha hai, lekin humne gine, sirf 380 bag utre.**" → release.
    - **You'll hear (roughly):** "Ambuja Cement ka 380 bag cement, challan number chaar chaar ek saat. Challan pe 400 tha, par 20 bag kam aaye hain, isliye PM approval ke liye jayega. Confirm karoon?"
