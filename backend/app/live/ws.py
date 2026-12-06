@@ -49,7 +49,9 @@ HANDLERS: set[asyncio.Task[Any]] = set()  # live socket handlers, so shutdown ca
 async def drain(timeout: float = 10) -> None:
     """Graceful shutdown (Cloud Run SIGTERM, tests): wait for sessions to finish their cleanup DB writes before
     the engine is disposed underneath them."""
-    pending = {t for t in HANDLERS if not t.done()}
+    from app.services import offline
+
+    pending = {t for t in HANDLERS | offline.TASKS if not t.done()}
     if pending:
         await asyncio.wait(pending, timeout=timeout)
 
@@ -154,9 +156,23 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
                      "site": ctx["site"], "user": who.name,
                      "limits": {"session_seconds": allowance.seconds_left, "idle_seconds": s.idle_timeout_seconds},
                      "expected_today": ctx["expected_today"], "model": s.live_model, "ptt": ptt})
-    if parked:
-        async with session_factory()() as db:
-            drafts = await ledger.basket(db, sid)
+    from app.services import offline
+
+    async with session_factory()() as db:
+        adopted = await offline.adopt_into_session(db, who.id, sid)  # entries recorded with no network
+        drafts = await ledger.basket(db, sid) if (parked or adopted) else []
+        simple = await ledger.open_simple_drafts(db, sid) if adopted else []
+    if adopted:
+        bus.publish("offline_adopted", session_id=sid, site=st.site_code, count=adopted)
+        await send_json({"type": "basket", "basket": drafts, "offline": adopted})
+        parts = [f"{d['draft_id']}: {d['vendor']} " + ", ".join(f"{ln['item']} {ln['qty']} {ln['uom']}"
+                                                                for ln in d["lines"]) + f" challan {d['challan_no']}"
+                 for d in drafts] + simple
+        st.say_system(f"{adopted} entr{'ies were' if adopted > 1 else 'y was'} recorded OFFLINE and are now drafts "
+                      f"waiting for confirmation: {'; '.join(parts)}. Greet in one short sentence, say you have the "
+                      "offline entries, then read them back one by one exactly as you would a new entry (digit by "
+                      "digit for challan numbers) and wait for a clear yes before commit_entry. Never post without it.")
+    elif parked:
         st.say_system(resume.basket_event(drafts))  # type: ignore[arg-type]
         if drafts:
             await send_json({"type": "basket", "basket": drafts, "resumed": True})

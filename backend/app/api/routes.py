@@ -279,6 +279,68 @@ async def upload_photo(file: UploadFile = File(...), kind: str = Form("challan")
     return {"photo_id": pid, "kind": kind}
 
 
+@router.post("/offline/entries")
+async def offline_entry(client_id: str = Form(...), audio: UploadFile = File(...), photo: UploadFile | None = File(None),
+                        recorded_at: int | None = Form(None), lat: float | None = Form(None),
+                        lng: float | None = Form(None), user: User = Depends(require_role("supervisor"))
+                        ) -> dict[str, Any]:
+    """Upload one entry recorded offline. Idempotent on (user, client_id). It becomes DRAFTS, never a posting:
+    the supervisor confirms it in the next live session."""
+    from app.domain.models import OfflineEntry
+    from app.services import offline
+
+    cid = client_id.strip()[:64]
+    if not cid:
+        raise HTTPException(400, "client_id required")
+    async with session_factory()() as db:
+        prev = (await db.execute(select(OfflineEntry).where(OfflineEntry.user_id == user.id,
+                                                            OfflineEntry.client_id == cid))).scalar_one_or_none()
+        if prev is not None:  # a retry after a dropped response: same answer, no second extraction
+            return {"id": prev.id, "client_id": cid, "status": prev.status, "draft_ids": prev.draft_ids, "dup": True}
+    allowed = await quota.can_read_photo(user)  # each offline entry is one paid extraction: same daily cap
+    if not allowed.ok:
+        raise HTTPException(429, allowed.message)
+    data = await audio.read()
+    if len(data) > 8 * 1024 * 1024:
+        raise HTTPException(413, "recording too long (max ~4 minutes)")
+    try:
+        offline.sniff_audio(data)
+    except ValueError as e:
+        raise HTTPException(415, str(e)) from e
+    pid = None
+    if photo is not None:
+        pdata = await photo.read()
+        if pdata:
+            try:
+                pid = await photos.save_photo(pdata, site_id=user.site_id, uploaded_by_id=user.id)
+            except photos.BadImage as e:
+                raise HTTPException(415, str(e)) from e
+    key = await offline.save_audio(f"u{user.id}-{cid}", data)
+    from app.domain.models import OfflineEntry as OE
+
+    async with session_factory()() as db:
+        e = OE(client_id=cid, user_id=user.id, site_id=user.site_id, audio_key=key, photo_id=pid,
+               gps={"lat": lat, "lng": lng} if lat is not None and lng is not None else None,
+               recorded_at=datetime.fromtimestamp(recorded_at, UTC) if recorded_at else None)
+        db.add(e)
+        await db.commit()
+        eid = e.id
+    await quota.record(user.id, photos=1)
+    offline.schedule(eid)
+    return {"id": eid, "client_id": cid, "status": "received", "draft_ids": []}
+
+
+@router.get("/offline/entries")
+async def my_offline_entries(user: User = Depends(current_user)) -> list[dict[str, Any]]:
+    from app.domain.models import OfflineEntry
+
+    async with session_factory()() as db:
+        rows = (await db.execute(select(OfflineEntry).where(OfflineEntry.user_id == user.id)
+                                 .order_by(desc(OfflineEntry.id)).limit(50))).scalars()
+        return [{"id": r.id, "client_id": r.client_id, "status": r.status, "draft_ids": r.draft_ids,
+                 "result": r.result, "created_at": _iso(r.created_at)} for r in rows]
+
+
 @router.get("/photos/{pid}")
 async def get_photo(pid: str, me: User = Depends(current_user)) -> Response:
     meta = await photos.photo_meta(pid)

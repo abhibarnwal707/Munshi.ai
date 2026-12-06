@@ -17,7 +17,18 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -29,7 +40,7 @@ QTY = Numeric(14, 3)
 MONEY = Numeric(14, 2)
 
 
-SCHEMA_VERSION = "9-undo-any"  # bump when tables change: the demo DB is rebuilt + reseeded on startup
+SCHEMA_VERSION = "10-offline"  # bump when tables change: the demo DB is rebuilt + reseeded on startup
 
 
 class Base(DeclarativeBase):
@@ -323,6 +334,26 @@ class SiteInvite(Base):
     uses_left: Mapped[int] = mapped_column(Integer, default=1)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class OfflineEntry(Base):
+    """A voice note (+ challan photo) recorded with no network and uploaded later. It only ever becomes DRAFTS."""
+    __tablename__ = "offline_entries"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    client_id: Mapped[str] = mapped_column(String(64))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    site_id: Mapped[int] = mapped_column(ForeignKey("sites.id"))
+    status: Mapped[str] = mapped_column(String(16), default="received")  # received|processing|needs_confirm|unclear|failed
+    audio_key: Mapped[str] = mapped_column(String(128))
+    photo_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    gps: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    recorded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    extract: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    draft_ids: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (UniqueConstraint("user_id", "client_id", name="uq_offline_user_client"),)
 
 
 class Counter(Base):

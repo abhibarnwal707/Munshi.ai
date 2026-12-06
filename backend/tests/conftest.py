@@ -44,3 +44,8 @@ def _reset_auth_limits() -> None:
     auth._signups.clear()
     auth._fails.clear()
     auth._tickets.clear()
+    from app.live import resume
+    from app.services import quota
+
+    quota.ACTIVE.clear()  # single-session lock: a test client teardown can leave it set
+    resume.RECENT.clear()

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { CameraOverlay } from '../components/Camera'
 import ConfirmOverlay from '../components/ConfirmOverlay'
+import { OfflinePanel } from '../components/OfflinePanel'
+import { listEntries, syncAll } from '../lib/offline'
 import { ReadbackCard, type Card } from '../components/ReadbackCard'
 import { api, uploadPhoto, fmtMs, latencyTone } from '../lib/api'
 import { getSession, logout } from '../lib/auth'
@@ -54,6 +56,9 @@ export default function Site() {
   const [typing, setTyping] = useState(false)
   const [text, setText] = useState('')
   const [online, setOnline] = useState(navigator.onLine)
+  const [queued, setQueued] = useState(0) // offline entries not yet uploaded
+  const [forceOffline, setForceOffline] = useState(false)
+  const countQueue = useCallback(async () => { try { setQueued((await listEntries()).filter((e) => ['queued', 'uploading', 'failed'].includes(e.status)).length) } catch { /* no IndexedDB */ } }, [])
   const client = useRef<LiveClient | null>(null)
   const ids = useRef(1)
   const scroller = useRef<HTMLDivElement>(null)
@@ -149,7 +154,9 @@ export default function Site() {
 
   useEffect(() => { scroller.current?.scrollTo({ top: 1e9, behavior: 'smooth' }) }, [bubbles])
   useEffect(() => {
-    const on = () => setOnline(true), off = () => setOnline(false)
+    const sync = () => syncAll(countQueue).then((n) => { countQueue(); if (n) setNotice(`${n} offline entr${n > 1 ? 'ies' : 'y'} uploaded · confirm them with Munshi`) }).catch(() => {})
+    const on = () => { setOnline(true); setForceOffline(false); sync() }, off = () => setOnline(false)
+    countQueue(); if (navigator.onLine) sync()
     window.addEventListener('online', on); window.addEventListener('offline', off)
     return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); client.current?.stop() }
   }, [])
@@ -208,11 +215,14 @@ export default function Site() {
         </div>
         {status === 'reconnecting' && <div className="mt-2 rounded bg-warn px-3 py-1 text-sm">Reconnecting… / जुड़ रहा है…</div>}
         {!online && <div className="mt-2 rounded bg-bad px-3 py-1 text-sm">Offline: no network</div>}
+        {queued > 0 && <div className="mt-2 rounded bg-warn px-3 py-1 text-sm font-semibold text-ink">📥 {queued} entr{queued > 1 ? 'ies' : 'y'} waiting to sync</div>}
+        {online && !forceOffline && status === 'reconnecting' && <button onClick={() => setForceOffline(true)} className="mt-2 rounded bg-white/15 px-3 py-1 text-sm">Network weak? Record offline instead</button>}
         {notice && <div className="mt-2 rounded bg-warn px-3 py-1.5 text-sm">{notice}</div>}
       </header>
 
       {/* transcript */}
       <div ref={scroller} className="flex-1 space-y-2 overflow-y-auto px-3 py-3">
+        {(!online || forceOffline) && <OfflinePanel site={site} userId={me.id} onChange={countQueue} />}
         {bubbles.length === 0 && (
           <div className="mt-10 text-center text-muted">
             <div className="text-4xl">🎙</div>
