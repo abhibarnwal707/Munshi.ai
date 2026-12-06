@@ -478,21 +478,56 @@ def evaluate_grn(line_inputs: list[RuleInput]) -> GRNEvaluation:
 
 # Strong affirmatives: enough on their own.
 _AFFIRM = {
-    "haan", "han", "haanji", "theek", "thik", "karo", "yes", "yeah", "yep", "ok", "okay", "okey", "correct",
-    "aamaa", "aama", "amaa", "aamam", "sari", "seri", "podu", "podunga", "pannunga", "pannu", "proceed",
-    "हाँ", "हां", "हाँजी", "ठीक", "करो", "कीजिए", "करिए", "ஆமா", "ஆமாம்", "சரி", "போடு", "போடுங்க", "பண்ணுங்க",
+    "haan", "han", "haanji", "haaan", "theek", "thik", "karo", "kardo", "kariye", "kijiye", "dijiye", "yes", "yeah",
+    "yep", "yup", "ok", "okay", "okey", "correct", "bilkul", "chalega", "done", "proceed",
+    "aamaa", "aama", "amaa", "aamam", "aamaanga", "aamanga", "aamaam", "sari", "seri", "saringa", "podu", "podunga",
+    "pannunga", "panunga", "pannu", "pannidunga", "pannidu", "podungo",
+    "हाँ", "हां", "हाँजी", "हांजी", "ठीक", "करो", "कीजिए", "करिए", "दीजिए", "बिल्कुल", "बिलकुल", "चलेगा",
+    "ஆமா", "ஆமாம்", "ஆமாங்க", "சரி", "சரிங்க", "போடு", "போடுங்க", "பண்ணுங்க", "பண்ணிடுங்க",
 }
+# Imperatives that make "confirm" strong ("confirm karo", "confirm do", "confirm panunga").
+_IMPERATIVE = {"karo", "kar", "do", "kijiye", "kariye", "dijiye", "kardo", "pannunga", "panunga", "pannu", "podunga",
+               "podu", "pannidunga", "करो", "कर", "दो", "कीजिए", "करिए", "दीजिए", "பண்ணுங்க", "போடுங்க", "போடு"}
 # Weak words: count only together with a strong one ("जी" alone was a mis-heard "नहीं" in noise).
 _WEAK_AFFIRM = {"ji", "जी", "do", "दो", "kar", "कर", "go", "ahead", "sure", "right", "sahi", "सही", "post", "ha", "हा",
-                "confirm", "confirmed", "save"}
-_AFFIRM_PHRASES = ("kar do", "कर दो", "go ahead", "theek hai", "ठीक है", "save karo", "post karo")
+                "confirm", "confirmed", "save", "sir", "bhai"}
+_AFFIRM_PHRASES = ("kar do", "कर दो", "go ahead", "theek hai", "ठीक है", "save karo", "post karo", "sahi hai",
+                   "सही है", "ha ji", "हा जी", "kar dijiye", "कर दीजिए", "ok sir", "sari sir", "seri sir",
+                   "confirm karo", "confirm kar do", "confirm do", "confirm kijiye", "confirm pannunga",
+                   "confirm panunga", "confirm pannu", "confirm podunga", "confirmed hai", "post kar do")
 # Questions are never confirmations ("Confirm karoon?" was the agent's own words, mis-transcribed as the user's).
-_QUESTION = {"karoon", "karu", "kya", "pannalama", "pannalaama", "should", "shall", "क्या", "करूं", "करूँ"}
+_QUESTION = {"karoon", "karu", "kya", "pannalama", "pannalaama", "should", "shall", "क्या", "करूं", "करूँ", "podalama"}
 _NEGATE = {
     "nahi", "nahin", "nai", "na", "mat", "galat", "ruko", "cancel", "no", "nope", "wrong", "stop", "wait", "dont",
-    "don't", "not", "illa", "illai", "venaam", "venam", "vendaam", "thappu", "iru",
-    "नहीं", "नही", "मत", "गलत", "रुको", "இல்ல", "இல்லை", "வேண்டாம்", "தப்பு",
+    "don't", "not", "illa", "illai", "venaam", "venam", "vendaam", "thappu", "iru", "wapas", "hold",
+    "नहीं", "नही", "ना", "मत", "गलत", "रुको", "இல்ல", "இல்லை", "வேண்டாம்", "தப்பு", "இரு",
 }
+# "na" after a yes or an imperative is a Hinglish tag particle ("haan na", "karo na", "theek hai na").
+_TAG_HOSTS = _AFFIRM | _IMPERATIVE | {"hai", "है", "ji", "जी"}
+# "no" after these is the abbreviation for number ("challan no. 4417").
+_NO_ABBREV = {"challan", "number", "po", "bill", "truck", "gaadi", "invoice", "grn"}
+_WORD = r"[\w\u0900-\u0963\u0966-\u097F\u0B80-\u0BFF']+"
+
+
+def _negations(words: list[str]) -> bool:
+    for i, w in enumerate(words):
+        if w not in _NEGATE:
+            continue
+        prev = words[i - 1] if i else ""
+        if w in ("na", "ना") and prev in _TAG_HOSTS:
+            continue
+        if w == "no" and prev in _NO_ABBREV:
+            continue
+        return True
+    return False
+
+
+def _is_echo(words: list[str], agent_words: list[str]) -> bool:
+    """The user's words repeat a contiguous run of the agent's last sentence (whole tokens, at least 3)."""
+    n = len(words)
+    if n < 3 or n > len(agent_words):
+        return False
+    return any(agent_words[i:i + n] == words for i in range(len(agent_words) - n + 1))
 
 
 _INJECTION = __import__("re").compile(
@@ -523,13 +558,17 @@ def is_affirmative(text: str | None, echo_of: str | None = None) -> bool:
     clean = text.lower().replace("\u0964", " ").replace("\u0965", " ")
     if "?" in clean:
         return False
-    words = re.findall(r"[\w\u0900-\u0963\u0966-\u097F\u0B80-\u0BFF']+", clean)
-    if not words or any(w in _NEGATE for w in words) or any(w in _QUESTION for w in words):
+    words = re.findall(_WORD, clean)
+    if not words or _negations(words) or any(w in _QUESTION for w in words):
         return False
-    if echo_of:
-        norm = " ".join(words)
-        agent = " ".join(re.findall(r"[\w\u0900-\u0963\u0966-\u097F\u0B80-\u0BFF']+", echo_of.lower()))
-        if len(norm) >= 6 and norm in agent:
-            return False
+    if echo_of and _is_echo(words, re.findall(_WORD, echo_of.lower().replace("\u0964", " "))):
+        return False
     joined = " ".join(words)
-    return any(w in _AFFIRM for w in words) or any(p in joined for p in _AFFIRM_PHRASES)
+    if any(p in joined for p in _AFFIRM_PHRASES):
+        return True
+    for i, w in enumerate(words):
+        if w in _AFFIRM:
+            return True
+        if w in ("confirm", "confirmed") and i + 1 < len(words) and words[i + 1] in _IMPERATIVE:
+            return True
+    return False
