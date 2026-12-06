@@ -1,5 +1,6 @@
 // Shared UI primitives: one outline icon set (1.75px stroke), the product mark, buttons and status pills.
-import type { ButtonHTMLAttributes, ReactNode } from 'react'
+import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { token } from '../lib/auth'
 
 const PATHS: Record<string, ReactNode> = {
   mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></>,
@@ -113,3 +114,22 @@ export function Notice({ tone = 'neutral', icon, children, action }: { tone?: To
 }
 
 export const inr = (v?: number | null) => (v == null ? '—' : `₹${Math.round(v).toLocaleString('en-IN')}`)
+
+/** An image from an authenticated endpoint (a plain <img> can't send the bearer token, and tokens never go in URLs). */
+export function AuthImg({ src, alt, className = '' }: { src: string; alt: string; className?: string }) {
+  const [url, setUrl] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let obj: string | null = null
+    let gone = false
+    setUrl(null); setFailed(false)
+    fetch(src, { headers: { Authorization: `Bearer ${token()}` } })
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))))
+      .then((b) => { if (!gone) { obj = URL.createObjectURL(b); setUrl(obj) } })
+      .catch(() => { if (!gone) setFailed(true) })
+    return () => { gone = true; if (obj) URL.revokeObjectURL(obj) }
+  }, [src])
+  if (failed) return <span className={`grid place-items-center bg-raised text-center text-[12px] text-muted ${className}`}>Photo unavailable</span>
+  if (!url) return <span className={`block animate-pulse bg-raised ${className}`} aria-label="Loading photo" />
+  return <img src={url} alt={alt} className={className} />
+}

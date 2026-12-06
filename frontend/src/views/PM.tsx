@@ -4,7 +4,7 @@ import { api, useEvents, type BusEvent } from '../lib/api'
 import { feedback } from '../lib/feedback'
 import { DailyReport } from '../components/DailyReport'
 import { enablePush, pushState, type PushState } from '../lib/push'
-import { Button, Icon, Notice, Pill, Wordmark, inr, type IconName } from '../components/ui'
+import { AuthImg, Button, Icon, Notice, Pill, Wordmark, inr, type IconName } from '../components/ui'
 
 type Ap = Record<string, any>
 const REASON: Record<string, { label: string }> = {
@@ -101,7 +101,7 @@ export default function PM() {
                   </dl>
                   {a.photo_id ? (
                     <button onClick={() => setZoom(a.photo_id)} className={`press relative overflow-hidden rounded-[3px] bg-raised ${wide ? 'h-64 w-48' : 'h-28 w-24'}`} aria-label="Open challan photo">
-                      <img src={`/api/photos/${a.photo_id}`} alt="Challan photo" className="h-full w-full object-cover" />
+                      <AuthImg src={`/api/photos/${a.photo_id}`} alt="Challan photo" className="h-full w-full object-cover" />
                       <span className="absolute inset-x-0 bottom-0 bg-ink/75 py-0.5 text-center text-[11px] font-medium text-white">Challan</span>
                     </button>
                   ) : <div className={`grid place-items-center rounded-[3px] bg-raised px-2 text-center text-[12px] text-muted ${wide ? 'h-64 w-48' : 'h-28 w-24'}`}>No photo · voice only</div>}
@@ -302,7 +302,7 @@ export default function PM() {
           </button>
         ))}
       </nav>
-      {zoom && <div className="fixed inset-0 z-50 grid place-items-center bg-black/90 p-2" onClick={() => setZoom(null)} role="dialog" aria-label="Challan photo"><img src={`/api/photos/${zoom}`} alt="Challan photo, full size" className="max-h-full max-w-full" /><button className="absolute right-3 top-[max(0.75rem,env(safe-area-inset-top))] grid h-11 w-11 place-items-center rounded-[3px] bg-white/10 text-white" aria-label="Close"><Icon name="x" size={22} /></button></div>}
+      {zoom && <div className="fixed inset-0 z-50 grid place-items-center bg-black/90 p-2" onClick={() => setZoom(null)} role="dialog" aria-label="Challan photo"><AuthImg src={`/api/photos/${zoom}`} alt="Challan photo, full size" className="max-h-full max-w-full" /><button className="absolute right-3 top-[max(0.75rem,env(safe-area-inset-top))] grid h-11 w-11 place-items-center rounded-[3px] bg-white/10 text-white" aria-label="Close"><Icon name="x" size={22} /></button></div>}
     </div>
   )
 }
