@@ -76,6 +76,11 @@ flowchart LR
   - "photo le lo" opens the camera hands-free.
   - Haptic outcome patterns.
   - "aaj kya aaya?" daily summary.
+- **Confirmation mode for noise:** after a read-back the phone shows two huge HAAN / NAHI buttons (haptic + earcon, mic gain boost); if no answer is heard in 4 s, Munshi asks only "Haan ya nahi?", at most twice.
+- **Offline capture:** with no network, `/site` still opens (service worker) and records each entry (voice + challan photo + GPS) on the phone. On reconnect it uploads, Gemini Flash extracts it, the same rules make **drafts**, and Munshi reads them back in the next live session. Nothing recorded offline is posted without a yes.
+- **PM alerts with the app closed:** Web Push to the PM on every approval, deep-linked to the card; unanswered approvals are re-notified after 15 min and escalated to a backup approver after 45 min (Cloud Scheduler sweep).
+- **Daily bilingual site report** (English + Hindi/Tamil): numbers from the ledger, prose from Gemini Flash, and every number in the prose checked against the ledger before it is shown.
+- **Site isolation and hardening:** every endpoint and the live event stream are scoped to the caller's site; single-use socket tickets; invite-only supervisor signup; Alembic migrations; CI with tests, type checks, dependency audits and a secret scan.
 - Ops Console: live action log (every tool call, rule, refused commit, human decision), per-turn latency chart with p50/p95, GRNs, stock, a demo noise generator with a mic dB meter, and a demo checklist.
 
 ## Data foundation and "Ask Munshi" (governed analytics, multi-agent)
@@ -128,6 +133,12 @@ Auth uses Vertex AI with Application Default Credentials locally and the `munshi
 - The eval audio is synthetic TTS plus generated noise. Real phone recordings from the team will be added (`eval/record/PROMPTS.md`).
 - The latency figures include a deliberate 1 s pause so supervisors can finish their sentence (requested in testing).
 - Cost per transaction uses **unverified** list prices from the idea deck (`config/pricing.yaml`) × measured tokens.
-- Out of scope for the prototype: multi-line challans, offline sync, and the Gemini Enterprise office agent. These are roadmap items.
+- **Roadmap, not built:**
+  - **Gemini Enterprise office agent.** "Ask Munshi" (a working ADK agent on Gemini Flash over governed BigQuery, on `/pm`) is the functional equivalent today. Publishing it to Gemini Enterprise needs an Agent Engine deployment plus a Gemini Enterprise licence and registration of the agent; neither is done.
+  - **Vertex AI Search** over rate contracts and PO PDFs ("explain why" answers). Rule numbers already come from the database, so nothing depends on it.
+  - **Looker Studio dashboard.** The curated BigQuery tables and views exist; the dashboard itself does not.
+  - **Tally / SAP export.**
+  - WhatsApp/SMS fallback for PM alerts.
+- Push alerts, escalation and the 19:00 daily report need `infra/scheduler.sh` and `infra/push.sh` to be run once on the live project; until then alerts fall back to the in-app realtime card.
 
 All vendor documents in this repo are fictional samples marked "SAMPLE – NOT A REAL DOCUMENT".
