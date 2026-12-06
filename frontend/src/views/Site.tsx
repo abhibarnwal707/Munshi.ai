@@ -45,6 +45,15 @@ export default function Site() {
   const [card, setCard] = useState<Card | null>(null)
   const [awaitIds, setAwaitIds] = useState<string[]>([])
   const firstAudioMs = useRef<number | null>(null) // tap -> first sound the supervisor hears
+  // field UX: background noise level between utterances, and whether a headset mic is in use
+  const quiet = useRef(0)
+  const headset = useRef(false)
+  const [loud, setLoud] = useState(false)
+  useEffect(() => {
+    navigator.mediaDevices?.enumerateDevices?.().then((ds) => {
+      headset.current = ds.some((d) => d.kind === 'audioinput' && /bluetooth|headset|airpods|earphone|buds|hands-free/i.test(d.label))
+    }).catch(() => {})
+  }, [status])
   const toolTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined) // NEXT_PHASE 4.1: no dead air
   const [tools, setTools] = useState<ToolRow[]>([])
   const [latency, setLatency] = useState<number | null>(null)
@@ -194,7 +203,10 @@ export default function Site() {
     const greeted = mic && navigator.onLine ? await playGreeting(t0) : false
     const c = new LiveClient({
       onMessage, onStatus: setStatus,
-      onLevel: (rms, sp) => { setLevel(rms); setSpeaking(sp) },
+      onLevel: (rms, sp) => {
+        setLevel(rms); setSpeaking(sp)
+        if (!sp) { quiet.current = quiet.current * 0.97 + rms * 0.03; if (quiet.current > 0.045 && !headset.current) setLoud(true) }
+      },
       onLatency: (ms) => { setLatency(ms); setLats((l) => [...l, ms].slice(-50)) },
       onPlaying: setAgentPlaying,
     })
@@ -248,6 +260,7 @@ export default function Site() {
         {queued > 0 && <div className="mt-2 rounded bg-warn px-3 py-1 text-sm font-semibold text-ink">📥 {queued} entr{queued > 1 ? 'ies' : 'y'} waiting to sync</div>}
         {online && !forceOffline && status === 'reconnecting' && <button onClick={() => setForceOffline(true)} className="mt-2 rounded bg-white/15 px-3 py-1 text-sm">Network weak? Record offline instead</button>}
         {notice && <div className="mt-2 rounded bg-warn px-3 py-1.5 text-sm">{notice}</div>}
+        {loud && status === 'ready' && <div className="mt-2 rounded bg-white/15 px-3 py-1.5 text-sm">🔊 Very loud here: earphones help a lot, or turn on hold-to-talk. <button className="ml-1 underline" onClick={() => setLoud(false)}>OK</button></div>}
       </header>
 
       {/* transcript */}
