@@ -42,3 +42,4 @@ media/
 
 # real-voice pilot recordings (consented, never committed)
 eval/record/pilot/
+eval/testset/cases_real*.jsonl

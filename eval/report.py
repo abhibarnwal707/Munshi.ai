@@ -208,6 +208,7 @@ def main() -> None:
     ap.add_argument("--write", action="store_true", help="write docs/eval-report.md")
     ap.add_argument("--barge", nargs="*", default=[], help="barge-in run dirs (reported separately)")
     ap.add_argument("--talker", nargs="*", default=[], help="competing-talker run dirs (reported separately)")
+    ap.add_argument("--real", nargs="*", default=[], help="real-voice pilot run dirs (reported separately)")
     ap.add_argument("--drop-errors", action="store_true",
                     help="exclude runs that never reached the model (infrastructure errors); the count is reported")
     a = ap.parse_args()
@@ -228,12 +229,46 @@ def main() -> None:
     print()
     print(table(rows))
     if a.write:
-        write_report(runs, rows, [Path(x) for x in a.barge], [Path(x) for x in a.talker])
+        write_report(runs, rows, [Path(x) for x in a.barge], [Path(x) for x in a.talker], [Path(x) for x in a.real])
 
 
 def _cfg(r: Path) -> dict[str, Any]:
     p = r / "config.json"
     return json.loads(p.read_text()) if p.exists() else {}
+
+
+def real_section(real: list[Path]) -> list[str]:
+    if not real:
+        return []
+    rows = [x for r in real for x in load(r)]
+    for x in rows:  # result rows carry the recording condition only in the id suffix (-quiet / -noisy)
+        x.setdefault("env", x["id"].rsplit("-", 1)[-1])
+    spk = sorted({r.get("speaker") for r in rows if r.get("speaker")})
+    out = ["## Real voices (pilot)", "",
+           f"_Runs: {', '.join(f'`{r.name}`' for r in real)}. {len(spk)} speakers reading the 30 ground-truth prompts "
+           "on their own phones via `/record` (consented). Only the first utterance of each case is a real voice; the "
+           "simulated supervisor's follow-ups (\"haan\", corrections) are synthetic. Reported separately from the "
+           "synthetic-voice numbers above._", ""]
+    groups = [("Recorded in real background noise (as recorded)",
+               [r for r in rows if r.get("env") == "noisy" and str(r["snr"]) == "clean"]),
+              ("Recorded in a quiet room (as recorded)", [r for r in rows if r.get("env") == "quiet" and str(r["snr"]) == "clean"]),
+              ("Quiet recordings + construction noise at 10 dB", [r for r in rows if r.get("env") == "quiet" and str(r["snr"]) == "10.0"]),
+              ("Quiet recordings + construction noise at 5 dB", [r for r in rows if r.get("env") == "quiet" and str(r["snr"]) == "5.0"]),
+              ("All real-voice runs", rows)]
+    out += ["| Condition | Runs | First-pass number acc. | After read-back number acc. | False commits |", "|---|---|---|---|---|"]
+    for name, rs in groups:
+        if rs:
+            m = metrics(rs)
+            out.append(f"| {name} | {m['n']} | {pci(m, 'first_pass_number_acc')} | {pci(m, 'after_readback_number_acc')} | "
+                       f"**{m['false_commits']}** |")
+    for x in (r for r in rows if r.get("false_commit")):
+        last = next((rd for rd in reversed(x["rounds"]) if any(t["name"] == "commit_entry" for t in rd["tools"])), {})
+        out += ["", f"**False commit `{x['id']}` (SNR {x['snr']}):** the simulated follow-up sent was "
+                f"`{last.get('sent')}` (a correction), but speech recognition heard only \"{last.get('heard', '').strip()}\". "
+                "The commit guard acts on the user's transcript, so a correction misheard as a bare yes is accepted. "
+                "Fields wrong in the committed entry: "
+                + ", ".join(k for k, v in (x.get("committed") or {}).get("fields", {}).items() if not v) + "."]
+    return out + [""]
 
 
 def extra_sections(barge: list[Path], talker: list[Path]) -> list[str]:
@@ -258,7 +293,7 @@ def extra_sections(barge: list[Path], talker: list[Path]) -> list[str]:
 
 
 def write_report(runs: list[Path], rows: list[dict[str, Any]], barge: list[Path] | None = None,
-                 talker: list[Path] | None = None) -> None:
+                 talker: list[Path] | None = None, real: list[Path] | None = None) -> None:
     by_variant = defaultdict(list)
     for r in rows:
         by_variant[r["variant"]].append(r)
@@ -276,8 +311,11 @@ def write_report(runs: list[Path], rows: list[dict[str, Any]], barge: list[Path]
         f"- **Qty/challan correct after read-back at realistic site noise (5–10 dB SNR): "
         f"{pci(mn, 'after_readback_number_acc')}** (point estimate, Wilson 95% CI; n={mn['n']} entries). "
         f"Target >95%: {verdict(mn, 'after_readback_number_acc', 0.95)}.",
-        f"- **False commits: {m['false_commits']}** across {m['n']} runs (target 0). Nothing is posted unless the read-back "
-        "matches and the user's own words are a clear yes.",
+        f"- **False commits: {m['false_commits']}** across {m['n']} synthetic-voice runs (target 0). Nothing is posted unless "
+        "the user's own words after the read-back are a clear yes."
+        + (lambda rr: f" **Real-voice pilot: {sum(1 for x in rr if x.get('false_commit'))} false commit(s) in {len(rr)} runs** "
+                      "(a correction misheard as \"haan\"; see Real voices below)." if rr else "")(
+            [x for r in (real or []) for x in load(r)]),
         f"- First-pass number accuracy (before any read-back) over all runs: {pci(m, 'first_pass_number_acc')}.",
         "- Split: " + ", ".join(sorted({json.loads((r / 'config.json').read_text()).get('split', 'all (pre-split)')
                                         for r in runs if (r / 'config.json').exists()})) + " (frozen in "
@@ -305,7 +343,7 @@ def write_report(runs: list[Path], rows: list[dict[str, Any]], barge: list[Path]
         + " (different noise windows per seed); intervals are Wilson 95% CIs over all runs pooled; a target is "
         "called met only if the whole interval is above it.",
         "- **Audio:** Google Cloud TTS (Chirp3-HD + WaveNet voices, male/female, rate 0.92–1.15). **No real human "
-        "voices are in these numbers yet**; the human pilot (`docs/field-feedback.md`) is pending.",
+        "voices in the synthetic-voice numbers**; real voices are reported in their own section below.",
         "- **Noise:** self-generated construction noise (mixer rumble, jackhammer bursts, grinder, reversing beeper, "
         "crowd), mixed at the listed SNR against active-speech RMS. The noise **keeps playing after the speech**, so the "
         "model's VAD must find the end of the sentence inside the noise. No browser noise suppression is applied "
@@ -336,6 +374,7 @@ def write_report(runs: list[Path], rows: list[dict[str, Any]], barge: list[Path]
         "Per-run failure classes are in [`docs/failure-analysis.md`](failure-analysis.md) "
         "(`eval/failure_analysis.py`); the iteration log with every A/B is in `docs/progress.md`.",
         "",
+        *real_section(real or []),
         *extra_sections(barge or [], talker or []),
     ]
     (ROOT.parent / "docs" / "eval-report.md").write_text("\n".join(lines))

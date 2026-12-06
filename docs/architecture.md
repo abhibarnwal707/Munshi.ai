@@ -81,5 +81,12 @@ Cloud Run runs with `--max-instances=1 --concurrency=40` and session affinity. T
 | Approval escalation sweep | every 5 min | `POST /api/approvals/escalation-sweep` |
 | Retention | 02:30 | `POST /api/maintenance/retention` |
 
+## Also built (outside the diagram)
+- **Vertex AI Search** over the fictional rate-contract documents (data store `munshi-contracts`, `infra/search.sh`): "explain why" answers attach the matching contract clause (`services/contract_search.py`). Numeric rules still come from the database.
+- **Looker Studio** link to the BigQuery KPI views (`services/looker.py`, PM report tab).
+- **Tally XML / SAP CSV export** of posted GRNs (`services/erp_export.py`, `GET /api/export/grns`).
+- **WhatsApp fallback:** approval alerts and committed entries carry a `wa.me` share link (no WhatsApp Business API).
+- **Agent Engine packaging** of Ask Munshi (`agent_engine/`, `infra/agent_engine.sh`); deploying it is a manual step.
+
 ## Roadmap (not built)
-Gemini Enterprise publication of Ask Munshi (Agent Engine + licence), Vertex AI Search over contracts, Looker Studio dashboard, Tally/SAP export, multi-instance fan-out, WhatsApp/SMS fallback.
+Gemini Enterprise publication of Ask Munshi (needs a licence), multi-instance fan-out, SMS fallback, WhatsApp Business API.

@@ -23,7 +23,7 @@ Every step is visible in a live action log with latency.
 | Ask | Where |
 |---|---|
 | Live **mid-sentence corrections** under loud construction noise | Demo beat 1 + 3; `/console` noise generator with dB meter; corrections struck through on the read-back card |
-| **Validate the >95% number-accuracy target** | [`docs/eval-report.md`](docs/eval-report.md): 76 frozen test utterances (5 language styles) streamed through the real live pipeline in construction noise, 2 seeds. **Qty/challan correct after read-back at 5–10 dB: 92.0% [89.1, 94.2] (n=225): target not met**; first pass 96.4% [94.3, 97.8]; **0 false commits**. Why the rest fail: [`docs/failure-analysis.md`](docs/failure-analysis.md). Synthetic voices only; the real-voice pilot is pending. |
+| **Validate the >95% number-accuracy target** | [`docs/eval-report.md`](docs/eval-report.md): 76 frozen test utterances (5 language styles) streamed through the real live pipeline in construction noise, 3 seeds. **Qty/challan correct after read-back at 5–10 dB: 91.2% [89.0, 93.1] (n=377): target not met**; first pass 96.3% [94.7, 97.4]; **0 false commits** on synthetic voices. **Real voices** (2 speakers, 118 runs): after read-back 94.9% [91.3, 97.1], first pass 97.5% [94.6, 98.8], **1 false commit** (a spoken correction misheard as "haan" at 5 dB). Why the rest fail: [`docs/failure-analysis.md`](docs/failure-analysis.md). |
 | Native audio, sub-second turn-taking | Gemini Live audio-to-audio; latency chip per turn; p50/p95 on the console (measured, includes a deliberate 1 s end-of-sentence pause) |
 | Tool calling, multi-step orchestration, HITL, transaction safety | `read_challan → match_delivery → (read-back) → commit_entry → request_approval → PM decision spoken back`; all write tools **BLOCKING** |
 
@@ -102,14 +102,16 @@ From [`docs/eval-report.md`](docs/eval-report.md) and `docs/progress.md`. Number
 
 | Metric | Result |
 |---|---|
-| **Qty/challan correct after read-back @ 5–10 dB** (frozen test split, never tuned on) | **92.0% [89.1, 94.2]** (Wilson 95% CI, n=225, runs `run-20261206-161315-test-final-s0` + `run-20261206-163034-test-final-s1`): **the >95% target is not met** |
-| By noise level, after read-back | 10 dB: 92.7% [88.4, 95.4] · 5 dB: 91.4% [87.1, 94.4] |
-| Number accuracy, first pass (before any read-back) | 96.4% [94.3, 97.8] (point estimate above 95%, lower bound below) |
-| False commits (wrong entry posted) | **0 of 225** on the test split (and 0 in every dev run) |
-| Voice latency, end of speech → first audio | p50 2.27 s, p95 6.38 s. Split (p50): **1.70 s waiting for end of turn** (includes the deliberate 1 s pause), tools 0.01 s, model 0.11 s |
-| Why the rest fail | 18 failures: 8 confirmations lost in noise (6 never transcribed, 2 transcribed but no commit), 9 numbers misheard by speech recognition, 1 clarification loop ([`docs/failure-analysis.md`](docs/failure-analysis.md)). The guard never refused a real yes. |
+| **Qty/challan correct after read-back @ 5–10 dB** (frozen test split, never tuned on) | **91.2% [89.0, 93.1]** (Wilson 95% CI, n=377, runs `run-20261206-161315-test-final-s0` + `run-20261206-163034-test-final-s1` + `run-20261206-174238-test-final-s2b`): **the >95% target is not met** |
+| By noise level, after read-back | 10 dB: 91.4% [88.0, 93.8] · 5 dB: 91.1% [87.9, 93.6] |
+| Number accuracy, first pass (before any read-back) | 96.3% [94.7, 97.4] (point estimate above 95%, lower bound below) |
+| False commits (wrong entry posted) | **0 of 377** synthetic-voice runs on the test split (and 0 in every dev, barge-in and competing-talker run); **1 of 118** real-voice runs (below) |
+| **Real voices** (2 consented speakers, own phones, `/record`; follow-ups synthetic) | After read-back **94.9% [91.3, 97.1]**, first pass 97.5% [94.6, 98.8] (n=118). Recorded in real background noise: 100.0% [94.2, 100.0] (n=31). Quiet clips + construction noise: 89.7% [79.2, 95.2] at both 10 and 5 dB (n=29 each). **1 false commit**: at 5 dB a spoken correction ("Nahi, 42 hai") was transcribed as only "हां" and an attendance entry was committed. [`docs/field-feedback.md`](docs/field-feedback.md) |
+| Voice latency, end of speech → first audio | p50 2.29 s, p95 6.38 s. Split (p50): **1.71 s waiting for end of turn** (includes the deliberate 1 s pause), tools 0.01 s, model 0.06 s |
+| Why the rest fail | 33 failures in 377: 17 confirmations lost in noise (13 never transcribed, 2 transcribed but no commit, 2 transcribed as something other than yes and correctly refused), 14 wrong numbers (5 misheard by speech recognition, 1 model error, 8 transcript too unclear to tell), 2 clarification loops ([`docs/failure-analysis.md`](docs/failure-analysis.md)). The guard never refused a transcript that was a yes. |
 | Trend (dev split, after read-back) | 88.0% (re-ask off) → 91.7% / 86.1% / 88.0% (re-ask variants): differences within noise at n=108; see `docs/progress.md` |
-| Not yet measured | real human voices (pilot pending), barge-in stop time on the fixed case set, competing talker: those runs were cut off when the project's billing account closed mid-run |
+| Barge-in during the read-back (24 cases, 10 dB) | Agent stopped talking in 16/24, stop time p50 1.14 s / p95 1.92 s (**0 under the 400 ms target**); corrected challan committed 18/24 = 75.0% [55.1, 88.0]; 0 false commits |
+| Competing talker (second voice saying other numbers, 10 dB, 76 cases) | After read-back **21.1% [15.3, 28.2]**, first pass 68.4% [60.7, 75.3]; 0 false commits. Munshi mostly fails safe (asks again or doesn't commit); a second person speaking numbers nearby is not solved |
 | Challan vision (12 photos incl. blurred/rotated) | **12/12** challan no., qty, rate, truck (`eval/vision_eval.py`) |
 | Backend tests | **525 passing** (domain, ledger, site isolation, auth and quotas, confirmation guard (192 cases), offline queue, escalation, reconnect, analyst SQL guardrails); frontend resampler tests run in Node |
 
@@ -140,11 +142,12 @@ Auth uses Vertex AI with Application Default Credentials locally and the `munshi
 - **Explain why with Vertex AI Search:** "kyon approval chahiye?" is answered from the records that decided it (rate contract, PO line, delivery instalment, site limits), and Vertex AI Search finds the matching **clause** in the contract documents (one per vendor plus the site rules, generated from the same data as fictional samples) so Munshi can quote it with its document id. The decision never comes from search; search only finds the text that states the same rule.
 - **Looker Studio:** `/pm` → Report → "Open the dashboard in Looker Studio" creates a report over the 7 curated, de-identified BigQuery views (Linking API).
 - **Gemini Enterprise path:** Ask Munshi is packaged for Vertex AI Agent Engine (`infra/agent_engine.sh`, one deployment per site under its row-level-secured service account); registering it in Gemini Enterprise is a console step for a licensed admin.
-- **Verified costs:** model prices in `config/pricing.yaml` come from the Cloud Billing Catalog API (list prices, 2026-12-06); about ₹3.36 per completed voice entry on the test split.
+- **Verified costs:** model prices in `config/pricing.yaml` come from the Cloud Billing Catalog API (list prices, 2026-12-06); about ₹3.44 per completed voice entry on the test split.
 
 ## Known limits (being closed)
-- **Real voices:** the published accuracy uses Google TTS voices plus construction noise. The real-voice pilot runs on `/record` (30 ground-truth prompts, consented, own phones); its results will be published separately from the TTS numbers.
-- **Accuracy target:** 92.0% [89.1, 94.2] after read-back at 5–10 dB, below the 95% target; 0 false commits. The failures are confirmations and numbers lost in noise ([`docs/failure-analysis.md`](docs/failure-analysis.md)).
+- **Real voices:** the pilot is small (2 speakers, 60 clips) and only the first utterance of each case is a real voice; its 1 false commit came from a correction misheard as "haan". Candidate fix (not built): require the on-screen HAAN tap after two unheard re-asks.
+- **Competing talker and barge-in:** another voice saying numbers nearby drops completion to 21%; barge-in stops the agent in about 1.1 s, not under 400 ms.
+- **Accuracy target:** 91.2% [89.0, 93.1] after read-back at 5–10 dB on synthetic voices, below the 95% target; 0 false commits there. The failures are confirmations and numbers lost in noise ([`docs/failure-analysis.md`](docs/failure-analysis.md)).
 - **Latency:** about 1.7 s of the 2.3 s p50 is the end-of-sentence wait, a deliberate 1 s pause supervisors asked for; the model itself responds in about 0.1 s.
 - One Cloud Run instance by design ([`docs/architecture.md`](docs/architecture.md)).
 
