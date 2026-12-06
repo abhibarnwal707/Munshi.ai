@@ -134,16 +134,19 @@ Auth uses Vertex AI with Application Default Credentials locally and the `munshi
 
 `backend/app/live/ws.py` (live bridge) · `backend/app/agent/` (agent, prompt, tools) · `backend/app/domain/` (numbers, units, matching, rules, ledger) · `frontend/src/` (PWA: AudioWorklets, views) · `eval/` (test set, TTS, noise, runner, report) · `infra/` (setup, db, deploy) · `docs/` (progress log with evidence, decisions, eval report)
 
-## Honest limitations
-- The eval audio is synthetic TTS plus generated noise. Real phone recordings from the team will be added (`eval/record/PROMPTS.md`).
-- The latency figures include a deliberate 1 s pause so supervisors can finish their sentence (requested in testing).
-- Cost per transaction uses **unverified** list prices from the idea deck (`config/pricing.yaml`) × measured tokens.
-- **Roadmap, not built:**
-  - **Gemini Enterprise office agent.** "Ask Munshi" (a working ADK agent on Gemini Flash over governed BigQuery, on `/pm`) is the functional equivalent today. Publishing it to Gemini Enterprise needs an Agent Engine deployment plus a Gemini Enterprise licence and registration of the agent; neither is done.
-  - **Vertex AI Search** over rate contracts and PO PDFs ("explain why" answers). Rule numbers already come from the database, so nothing depends on it.
-  - **Looker Studio dashboard.** The curated BigQuery tables and views exist; the dashboard itself does not.
-  - **Tally / SAP export.**
-  - WhatsApp/SMS fallback for PM alerts.
-- Push alerts, escalation and the 19:00 daily report need `infra/scheduler.sh` and `infra/push.sh` to be run once on the live project; until then alerts fall back to the in-app realtime card.
+## Integrations (built)
+- **Tally Prime / SAP:** `/pm` → Report → download posted GRNs as a Tally XML import (Receipt Note vouchers) or an SAP goods-receipt CSV (movement type 101), payment holds included. The formats follow the documented import layouts; they have not been tested against a live Tally or SAP system.
+- **WhatsApp fallback:** when a delivery needs approval, the supervisor's card opens WhatsApp with a pre-filled message to the site PM (reasons, rupees at risk, deep link to the card). No paid messaging API is needed.
+- **Explain why:** "kyon approval chahiye?" is answered from the rate contract, PO line, delivery instalment and site limits that decided it, with the source named (`explain_policy`).
+- **Looker Studio:** `/pm` → Report → "Open the dashboard in Looker Studio" creates a report over the 7 curated, de-identified BigQuery views (Linking API).
+- **Gemini Enterprise path:** Ask Munshi is packaged for Vertex AI Agent Engine (`infra/agent_engine.sh`, one deployment per site under its row-level-secured service account); registering it in Gemini Enterprise is a console step for a licensed admin.
+- **Verified costs:** model prices in `config/pricing.yaml` come from the Cloud Billing Catalog API (list prices, 2026-12-06); about ₹3.36 per completed voice entry on the test split.
+
+## Known limits (being closed)
+- **Real voices:** the published accuracy uses Google TTS voices plus construction noise. The real-voice pilot runs on `/record` (30 ground-truth prompts, consented, own phones); its results will be published separately from the TTS numbers.
+- **Accuracy target:** 92.0% [89.1, 94.2] after read-back at 5–10 dB, below the 95% target; 0 false commits. The failures are confirmations and numbers lost in noise ([`docs/failure-analysis.md`](docs/failure-analysis.md)).
+- **Latency:** about 1.7 s of the 2.3 s p50 is the end-of-sentence wait, a deliberate 1 s pause supervisors asked for; the model itself responds in about 0.1 s.
+- **Vertex AI Search** over PDF contracts is not used; "explain why" reads the same contract data from the database.
+- One Cloud Run instance by design ([`docs/architecture.md`](docs/architecture.md)).
 
 All vendor documents in this repo are fictional samples marked "SAMPLE – NOT A REAL DOCUMENT".
