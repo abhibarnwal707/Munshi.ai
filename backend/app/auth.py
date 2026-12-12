@@ -23,7 +23,7 @@ from app.config import get_settings
 from app.db.base import session_factory
 from app.domain.models import User
 
-ROLES = ("supervisor", "pm")  # self-signup roles; "admin" only via scripts/create_admin.py
+ROLES = ("supervisor", "pm")  # self-signup roles; "admin" is created by an operator
 
 
 def hash_password(password: str) -> str:

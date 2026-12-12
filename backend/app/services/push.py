@@ -1,7 +1,7 @@
 """Web Push (VAPID) to PMs: approval alerts arrive with the tab closed or the phone locked.
 
 Standard Web Push (RFC 8030/8292) via pywebpush: the browser vendor's push service delivers it; no Firebase project
-is needed. Keys: VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY from Secret Manager (`infra/push.sh`). Without keys, push is
+is needed. Keys: VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY from Secret Manager. Without keys, push is
 off and the in-app realtime card is the fallback.
 """
 

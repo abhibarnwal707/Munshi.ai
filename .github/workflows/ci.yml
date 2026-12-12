@@ -18,13 +18,11 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --frozen
       - name: ruff
-        run: uv run ruff check app scripts tests alembic
+        run: uv run ruff check app tests alembic
       - name: mypy (domain, strict)
         run: uv run mypy --strict app/domain
       - name: pytest
         run: uv run pytest -q
-      - name: docs match measurements
-        run: uv run python scripts/check_docs.py
       - name: pip-audit
         run: |
           uv export --frozen --no-dev --no-hashes --format requirements-txt > /tmp/req.txt

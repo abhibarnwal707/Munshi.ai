@@ -2,7 +2,7 @@
 
 - supervisor: their own site
 - pm:         the site(s) they manage (users.site_id today; a user_sites mapping can extend this)
-- admin:      all sites. Not available via self-signup; created with scripts/create_admin.py.
+- admin:      all sites. Not available via self-signup; created by an operator.
 """
 
 from __future__ import annotations

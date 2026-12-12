@@ -1,7 +1,7 @@
 """Vertex AI Search over the contract documents (rate contracts per vendor + site goods-receipt rules), for
 "explain why" answers that quote the clause. The decision itself never comes from search: the rules engine
 decides from the database, and search only finds the clause text that says the same thing.
-Engine: settings.vertex_search_engine (empty = off). Documents: scripts/contract_docs.py -> gs://<bucket>/contracts/.
+Engine: settings.vertex_search_engine (empty = off). Documents: gs://<bucket>/contracts/ (fictional samples, eval/contracts/).
 """
 
 from __future__ import annotations

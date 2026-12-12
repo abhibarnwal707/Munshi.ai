@@ -52,3 +52,8 @@ docs/internal/
 eval/results-archive/
 # AI build instructions (local only)
 CLAUDE.md
+
+# local ops / helper scripts (kept on disk, not part of the submission)
+backend/scripts/
+infra/
+eval/fetch_pilot.sh

@@ -1,6 +1,6 @@
 """Ask Munshi for Vertex AI Agent Engine (and, from there, Gemini Enterprise): the same governed, read-only
 BigQuery analyst agent that runs on /pm. One deployment per site, so row-level security keeps it to that site.
-Built by infra/agent_engine.sh, which copies backend/app next to this file."""
+The deployment copies backend/app next to this file."""
 
 import os
 

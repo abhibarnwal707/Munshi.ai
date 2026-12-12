@@ -4,7 +4,7 @@ What the prototype protects, how, and what it does **not** cover. Code reference
 
 ## Accounts and authentication
 - Email + password (scrypt, per-user salt, constant-time compare), HMAC-signed bearer tokens with expiry (`app/auth.py`). `AUTH_SECRET` comes from Secret Manager; on Cloud Run the app refuses to start with the dev default (`config.check_startup`).
-- Roles: `supervisor`, `pm`, `admin`. Admins are created only by `backend/scripts/create_admin.py`, never by signup.
+- Roles: `supervisor`, `pm`, `admin`. Admins are created only by an operator, never by signup.
 - Supervisors join with a **PM-issued invite code** that fixes their site (`site_invites`). PM signup needs a code from Secret Manager. Open self-signup exists only when `DEMO_MODE=true`.
 - Failed logins are throttled per IP and per email (10 per 15 minutes, then a doubling back-off up to 15 minutes, with `Retry-After`).
 - WebSocket and SSE never carry the bearer token. The browser exchanges it for a **30-second, single-use, purpose-bound ticket** (`POST /api/ws-ticket`), so tokens stay out of URLs and request logs.

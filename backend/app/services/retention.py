@@ -3,7 +3,7 @@
 - Voice transcripts kept as GRN evidence: removed after TRANSCRIPT_DAYS (the GRN itself, the photo, GPS and the
   fact that it was confirmed by voice or tap stay, because they are needed for disputes and audit).
 - Offline voice notes: audio deleted after OFFLINE_AUDIO_DAYS (their drafts are confirmed or expired long before).
-- Photos stay as dispute evidence; Cloud Storage lifecycle rules (infra/retention.json) delete old objects.
+- Photos stay as dispute evidence; Cloud Storage lifecycle rules delete old objects.
 Run daily by Cloud Scheduler (POST /api/maintenance/retention).
 """
 
