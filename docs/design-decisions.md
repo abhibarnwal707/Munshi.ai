@@ -16,7 +16,7 @@ The choices behind AI Munshi, and why. The deployed system is described in [`arc
 
 - **Every verify and write tool is `BLOCKING`**, set explicitly on each ADK `FunctionTool`, so the model can't say "saved" before the result arrives. Async-generator tools (always non-blocking) are never used for writes.
 - **Deterministic rules** (`backend/app/domain/rules.py`) return one `next_action` (`PROCEED | POST_WITH_APPROVAL | CLARIFY | ESCALATE | BLOCK`) that the agent must follow; the model never decides whether a rule passed.
-- **Commit guard:** `commit_entry` posts only if the user's own transcript (from the server, not the model's account of it) is a clear yes with no negation and no conflicting number, or the user tapped the confirm button after a fresh read-back. 192 table-driven cases cover it.
+- **Commit guard:** `commit_entry` posts only if the user's own transcript (from the server, not the model's account of it) is a clear yes with no negation and no conflicting number, or the user tapped the confirm button after a fresh read-back. 208 table-driven cases cover it.
 - **Drafts first.** `match_delivery` creates the draft directly when it is postable, saving one tool round-trip. Several deliveries in one utterance become a basket of drafts confirmed with one yes. A new match with the same vendor and challan replaces its draft (a correction).
 - **Append-only ledgers.** Undo (2 minutes, any entry type) writes compensating rows. GRN numbers come from an atomic counter.
 - **Shortages post immediately** for the quantity received, and the shortage goes to the PM as an approval. Work on site isn't blocked waiting for a decision.
