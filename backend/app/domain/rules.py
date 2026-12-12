@@ -504,6 +504,9 @@ _AFFIRM = {
     "pannunga", "panunga", "pannu", "pannidunga", "pannidu", "podungo",
     "हाँ", "हां", "हाँजी", "हांजी", "ठीक", "करो", "कीजिए", "करिए", "दीजिए", "बिल्कुल", "बिलकुल", "चलेगा",
     "ஆமா", "ஆமாம்", "ஆமாங்க", "சரி", "சரிங்க", "போடு", "போடுங்க", "பண்ணுங்க", "பண்ணிடுங்க",
+    # how speech recognition spells "okay"/"yes" in Devanagari and Tamil script (final-round review)
+    "ओके", "ओकै", "ओक्के", "यस", "ஓகே", "ஓக்கே", "எஸ்", "ஆம்", "அமா", "அமாம்", "சரிதான்",
+    "yess", "yesss", "okk", "okkk",
 }
 # Imperatives that make "confirm" strong ("confirm karo", "confirm do", "confirm panunga").
 _IMPERATIVE = {"karo", "kar", "do", "kijiye", "kariye", "dijiye", "kardo", "pannunga", "panunga", "pannu", "podunga",
@@ -512,7 +515,7 @@ _IMPERATIVE = {"karo", "kar", "do", "kijiye", "kariye", "dijiye", "kardo", "pann
 _WEAK_AFFIRM = {"ji", "जी", "do", "दो", "kar", "कर", "go", "ahead", "sure", "right", "sahi", "सही", "post", "ha", "हा",
                 "confirm", "confirmed", "save", "sir", "bhai"}
 _AFFIRM_PHRASES = ("kar do", "कर दो", "go ahead", "theek hai", "ठीक है", "save karo", "post karo", "sahi hai",
-                   "सही है", "ha ji", "हा जी", "kar dijiye", "कर दीजिए", "ok sir", "sari sir", "seri sir",
+                   "सही है", "ha ji", "हा जी", "tik hai", "teek hai", "टीक है", "kar dijiye", "कर दीजिए", "ok sir", "sari sir", "seri sir",
                    "confirm karo", "confirm kar do", "confirm do", "confirm kijiye", "confirm pannunga",
                    "confirm panunga", "confirm pannu", "confirm podunga", "confirmed hai", "post kar do")
 # Questions are never confirmations ("Confirm karoon?" was the agent's own words, mis-transcribed as the user's).
