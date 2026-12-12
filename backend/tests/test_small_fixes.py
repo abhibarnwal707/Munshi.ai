@@ -120,3 +120,17 @@ async def test_health_deep(client, monkeypatch) -> None:  # type: ignore[no-unty
     sup = (await client.post("/api/auth/login", json={"email": "ramesh@munshi.demo", "password": "test-demo-pw"})
            ).json()["token"]
     assert (await client.get("/api/health/deep", headers={"Authorization": f"Bearer {sup}"})).status_code == 403
+
+
+async def test_eval_summary_needs_login_and_matches_report(client) -> None:  # type: ignore[no-untyped-def]
+    """The console's accuracy panel shows exactly what eval/report.py wrote (no numbers typed into the UI)."""
+    from pathlib import Path
+
+    assert (await client.get("/api/eval/summary")).status_code == 401
+    r = await client.post("/api/auth/login", json={"email": "anita@munshi.demo", "password": "test-demo-pw"})
+    h = {"Authorization": f"Bearer {r.json()['token']}"}
+    s = (await client.get("/api/eval/summary", headers=h)).json()
+    report = (Path(__file__).resolve().parents[2] / "docs" / "eval-report.md").read_text()
+    pa = s["posted_number_acc"]
+    assert f"{100 * pa['value']:.1f}% [{100 * pa['ci'][0]:.1f}, {100 * pa['ci'][1]:.1f}]" in report
+    assert s["false_commits"] == 0 and s["runs_n"] > 0

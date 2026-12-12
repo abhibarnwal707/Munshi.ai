@@ -1,0 +1,59 @@
+{
+  "runs": [
+    "run-20261206-161315-test-final-s0",
+    "run-20261206-163034-test-final-s1",
+    "run-20261206-174238-test-final-s2b"
+  ],
+  "noise_db": "5-10",
+  "posted_number_acc": {
+    "value": 1.0,
+    "k": 344,
+    "n": 344,
+    "ci": [
+      0.989,
+      1.0
+    ]
+  },
+  "first_pass_number_acc": {
+    "value": 0.9629,
+    "k": 726,
+    "n": 754,
+    "ci": [
+      0.9469,
+      0.9742
+    ]
+  },
+  "completion_voice_only": {
+    "value": 0.9125,
+    "k": 688,
+    "n": 754,
+    "ci": [
+      0.8901,
+      0.9306
+    ]
+  },
+  "false_commits": 0,
+  "runs_n": 377,
+  "real_first_pass_number_acc": {
+    "value": 0.9746,
+    "k": 230,
+    "n": 236,
+    "ci": [
+      0.9457,
+      0.9883
+    ]
+  },
+  "real_posted_number_acc": {
+    "value": 0.9912,
+    "k": 112,
+    "n": 113,
+    "ci": [
+      0.9516,
+      0.9984
+    ]
+  },
+  "real_false_commits": 1,
+  "model_ms_p50": 64,
+  "tool_ms_p50": 9,
+  "report": "docs/eval-report.md"
+}

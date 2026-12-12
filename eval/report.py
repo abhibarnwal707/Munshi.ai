@@ -387,7 +387,37 @@ def write_report(runs: list[Path], rows: list[dict[str, Any]], barge: list[Path]
         *extra_sections(barge or [], talker or []),
     ]
     (ROOT.parent / "docs" / "eval-report.md").write_text("\n".join(lines))
+    write_summary(runs, mn, m, [x for r in (real or []) for x in load(r)])
     print("wrote docs/eval-report.md")
+
+
+def write_summary(runs: list[Path], noisy: dict[str, Any], allm: dict[str, Any], real_rows: list[dict[str, Any]]) -> None:
+    """Machine-readable headline for the ops console (backend/app/data/eval_summary.json). Same numbers as the
+    report, from the same runs: the console only displays them, it never computes or edits them."""
+    def stat(m: dict[str, Any], key: str) -> dict[str, Any] | None:
+        if m.get(key) is None:
+            return None
+        k, n = m["counts"][key]
+        c = ci(m, key)
+        return {"value": round(m[key], 4), "k": k, "n": n, "ci": [round(c[0], 4), round(c[1], 4)] if c else None}
+    rm = metrics(real_rows) if real_rows else {}
+    out = {
+        "runs": [r.name for r in runs],
+        "noise_db": "5-10",
+        "posted_number_acc": stat(noisy, "posted_number_acc"),
+        "first_pass_number_acc": stat(allm, "first_pass_number_acc"),
+        "completion_voice_only": stat(noisy, "after_readback_number_acc"),
+        "false_commits": noisy["false_commits"], "runs_n": noisy["n"],
+        "real_first_pass_number_acc": stat(rm, "first_pass_number_acc") if rm else None,
+        "real_posted_number_acc": stat(rm, "posted_number_acc") if rm else None,
+        "real_false_commits": rm.get("false_commits") if rm else None,
+        "model_ms_p50": (allm.get("latency_split_p50") or {}).get("model"),
+        "tool_ms_p50": (allm.get("latency_split_p50") or {}).get("tool"),
+        "report": "docs/eval-report.md",
+    }
+    dest = ROOT.parent / "backend" / "app" / "data" / "eval_summary.json"
+    dest.write_text(json.dumps(out, indent=2) + "\n")
+    print("wrote", dest.relative_to(ROOT.parent))
 
 
 if __name__ == "__main__":

@@ -721,6 +721,17 @@ def _pct(vals: list[float], p: float) -> float | None:
     return vals[max(0, min(len(vals) - 1, round(p / 100 * (len(vals) - 1))))]
 
 
+@router.get("/eval/summary")
+async def eval_summary(me: User = Depends(current_user)) -> dict[str, Any]:
+    """Headline of the noisy-speech evaluation, written by eval/report.py from the saved runs (display only)."""
+    from pathlib import Path as _P
+
+    f = _P(__file__).resolve().parents[1] / "data" / "eval_summary.json"
+    if not f.exists():
+        raise HTTPException(404, "no evaluation summary")
+    return dict(json.loads(f.read_text()))
+
+
 @router.get("/console/state")
 async def console_state(site: str | None = None, me: User = Depends(current_user)) -> dict[str, Any]:
     st = await resolve_site(me, site)

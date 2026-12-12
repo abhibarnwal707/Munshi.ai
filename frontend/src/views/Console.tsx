@@ -184,6 +184,8 @@ export default function Console() {
     }, 250)
   }, [site])
   useEffect(() => { refresh() }, [refresh])
+  const [evalSum, setEvalSum] = useState<EvalSummary | null>(null)
+  useEffect(() => { api<EvalSummary>('/api/eval/summary').then(setEvalSum).catch(() => {}) }, [])
 
   const live = useEvents((e) => {
     if (e.kind === 'tool_call') { args.current.set(e.id, e.args); return }
@@ -252,6 +254,8 @@ export default function Console() {
           <Kpi label="Exceptions caught, last 30 days" value={k.exceptions_30d ?? 0} sub={`${inr(k.value_flagged_30d_inr)} at risk, decided`} />
           <Kpi label="Response time, median" value={k.latency_p50_ms == null ? <span className="text-[18px] text-muted">No turns yet</span> : fmtMs(k.latency_p50_ms)} sub={k.latency_n ? `p95 ${fmtMs(k.latency_p95_ms)} · ${k.latency_n} turns` + (k.latency_split?.model?.n ? ` · waiting for end of speech ${fmtMs(k.latency_split.vad_wait.p50)}, tools ${fmtMs(k.latency_split.tool.p50)}, model ${fmtMs(k.latency_split.model.p50)}` : ' · includes a 1 s pause') : 'appears after the first voice entry'} />
         </section>
+
+        {evalSum && <EvalBand s={evalSum} />}
 
         <FlowGraphic f={flow} />
 
@@ -372,5 +376,45 @@ export default function Console() {
         </div>
       )}
     </div>
+  )
+}
+
+
+type Stat = { value: number; k: number; n: number; ci: [number, number] | null }
+type EvalSummary = {
+  noise_db: string; runs_n: number; false_commits: number; real_false_commits: number | null
+  posted_number_acc: Stat | null; first_pass_number_acc: Stat | null; completion_voice_only: Stat | null
+  real_first_pass_number_acc: Stat | null; real_posted_number_acc: Stat | null; model_ms_p50: number | null
+}
+
+/** Headline of the noisy-speech evaluation, exactly as eval/report.py wrote it (docs/eval-report.md). */
+function EvalBand({ s }: { s: EvalSummary }) {
+  const pct = (x: Stat | null) => (x ? `${(100 * x.value).toFixed(1)}%` : '—')
+  const ci = (x: Stat | null) => (x?.ci ? `95% CI ${(100 * x.ci[0]).toFixed(1)}–${(100 * x.ci[1]).toFixed(1)}` : '')
+  const items: [string, string, string][] = [
+    ['Posted entries with the right numbers', pct(s.posted_number_acc),
+      `${s.posted_number_acc?.k ?? 0} of ${s.posted_number_acc?.n ?? 0} in ${s.noise_db} dB site noise · ${ci(s.posted_number_acc)}`],
+    ['Numbers right on the first try', pct(s.first_pass_number_acc), `before any read-back · ${ci(s.first_pass_number_acc)}`],
+    ['Real voices, first try', pct(s.real_first_pass_number_acc),
+      `consented speakers, own phones · ${ci(s.real_first_pass_number_acc)}`],
+    ['Wrong entries posted', String(s.false_commits), `in ${s.runs_n} noisy test runs` +
+      (s.real_false_commits ? ` · ${s.real_false_commits} in the real-voice pilot, fixed since` : '')],
+  ]
+  return (
+    <section className="bg-surface" aria-label="Measured accuracy">
+      <div className="flex items-baseline justify-between px-5 pt-3">
+        <h2 className="text-[13px] font-semibold uppercase tracking-[0.08em] text-ink-2">Measured accuracy · noisy-speech evaluation</h2>
+        <span className="text-[12px] text-muted">from docs/eval-report.md, streamed through this pipeline</span>
+      </div>
+      <div className="grid grid-cols-2 divide-x divide-border lg:grid-cols-4">
+        {items.map(([label, value, sub]) => (
+          <div key={label} className="px-5 py-3">
+            <div className="text-[13px] text-ink-2">{label}</div>
+            <div className="text-[26px] font-semibold leading-tight">{value}</div>
+            <div className="text-[12px] text-muted">{sub}</div>
+          </div>
+        ))}
+      </div>
+    </section>
   )
 }
