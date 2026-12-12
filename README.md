@@ -13,6 +13,8 @@ Every step is visible in a live action log with latency.
 
 > Build with Google Gemini (YourStory × Google Cloud × Hack2Skill), Problem Statement 2: voice-driven agentic workflow.
 
+<p align="center"><img src="docs/img/munshi_demo.gif" alt="AI Munshi demo: a supervisor corrects a delivery by voice, Munshi reads it back, the PM approves" width="860"></p>
+
 **Live demo:** https://munshi-2yg7nwjczq-uc.a.run.app (`/site` supervisor · `/pm` approvals · `/console` ops console)
 **Demo video:** https://youtu.be/y7xys4EQrVA
 
