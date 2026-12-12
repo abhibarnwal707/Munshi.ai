@@ -53,3 +53,20 @@ test('odd block sizes and a NaN input sample do not poison the stream', () => {
   const { pcm, levels } = run(44100, (t) => (Math.abs(t - 0.5) < 1e-5 ? NaN : 0.3 * Math.sin(2 * Math.PI * 440 * t)), 1, 97)
   assert.ok(pcm.every(Number.isFinite) && levels.every(Number.isFinite))
 })
+
+test('flush sends the partial frame (hold-to-talk release keeps the last syllable)', () => {
+  let Proc = null
+  const out = []
+  class AudioWorkletProcessor { constructor() { this.port = { postMessage: (m) => out.push(m) } } }
+  new Function('AudioWorkletProcessor', 'registerProcessor', 'sampleRate', 'currentTime', SRC)(
+    AudioWorkletProcessor, (_n, cls) => { Proc = cls }, 16000, 0)
+  const p = new Proc()
+  p.process([[new Float32Array(1000).fill(0.1)]]) // 1 full frame (800) + 200 left over
+  assert.equal(out.length, 1)
+  p.port.onmessage({ data: { cmd: 'flush' } })
+  assert.equal(out.length, 2)
+  assert.equal(new Int16Array(out[1].pcm).length, 200)
+  assert.equal(out[1].partial, true)
+  p.port.onmessage({ data: { cmd: 'flush' } }) // nothing pending: no empty frame
+  assert.equal(out.length, 2)
+})

@@ -41,6 +41,18 @@ class Capture extends AudioWorkletProcessor {
       this.hist = new Float32Array(this.h.length - 1); // FIR state across blocks
       this.y = new Float32Array(0);
     }
+    // {cmd:'flush'}: send the partial frame now (hold-to-talk release), so the last syllable isn't left behind
+    if (this.port) this.port.onmessage = (e) => { if (e.data && e.data.cmd === 'flush') this.flushFrame(); };
+  }
+
+  flushFrame() {
+    if (this.n === 0) return;
+    let rms = Math.sqrt(this.sumSq / this.n);
+    if (!Number.isFinite(rms)) rms = 0;
+    const buf = this.frame.slice(0, this.n).buffer;
+    this.port.postMessage({ pcm: buf, rms, t: currentTime, partial: true }, [buf]);
+    this.n = 0;
+    this.sumSq = 0;
   }
 
   emit(s) {
