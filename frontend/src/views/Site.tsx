@@ -236,6 +236,11 @@ export default function Site() {
       case 'notice':
         setNotice(m.message)
         break
+      case 'confirm_tap_required': // too noisy to hear "haan" twice: only the button can save this entry now
+        setAwaitIds(m.draft_ids ?? [])
+        setNotice(m.message ?? 'Too noisy to hear you. Tap the button on the card to save.')
+        feedback('your_turn')
+        break
       case 'ended':
         setAwaitIds([])
         setEnded({ code: String(m.code ?? 'ended'), message: String(m.message ?? 'The session ended.') })
