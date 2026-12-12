@@ -89,9 +89,21 @@ def _cfg(schema: type[BaseModel]) -> types.GenerateContentConfig:
     return types.GenerateContentConfig(**kw)
 
 
+# A photo read happens inside a BLOCKING tool while the supervisor waits: a few quick attempts within a hard
+# deadline, then ask for another photo. (generate() alone could retry for 20 s+ in silence.)
+PHOTO_ATTEMPTS = 3
+PHOTO_DEADLINE_S = 9.0
+
+
+async def _photo_call(**kw: Any) -> Any:
+    import asyncio
+
+    return await asyncio.wait_for(generate(attempts=PHOTO_ATTEMPTS, **kw), timeout=PHOTO_DEADLINE_S)
+
+
 async def read_challan(image: bytes, mime: str) -> dict[str, Any]:
     s = get_settings()
-    resp = await generate(
+    resp = await _photo_call(
         model=s.vision_model, contents=[types.Part.from_bytes(data=image, mime_type=mime), CHALLAN_PROMPT],
         config=_cfg(ChallanRead))
     parsed = resp.parsed if isinstance(resp.parsed, ChallanRead) else ChallanRead.model_validate_json(resp.text or "{}")
@@ -100,7 +112,7 @@ async def read_challan(image: bytes, mime: str) -> dict[str, Any]:
 
 async def read_plate(image: bytes, mime: str) -> dict[str, Any]:
     s = get_settings()
-    resp = await generate(
+    resp = await _photo_call(
         model=s.vision_model, contents=[types.Part.from_bytes(data=image, mime_type=mime), PLATE_PROMPT],
         config=_cfg(PlateRead))
     parsed = resp.parsed if isinstance(resp.parsed, PlateRead) else PlateRead.model_validate_json(resp.text or "{}")
