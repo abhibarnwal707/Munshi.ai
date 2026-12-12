@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, Icon, Pill } from './ui'
+import type { Correction } from '../lib/corrections'
 
 export type Card = {
   kind: 'delivery' | 'attendance' | 'expense' | 'issue' | 'posted' | 'reversed' | 'blocked'
@@ -18,7 +19,18 @@ export type Card = {
 const EXC_LABEL: Record<string, string> = {
   SHORTAGE: 'Shortage', OVER_RATE: 'Over rate', TRUCK_MISMATCH: 'Truck mismatch', DUPLICATE_CHALLAN: 'Duplicate',
   LOW_CONFIDENCE_FIELD: 'Re-check', ITEM_MISMATCH: 'Item mismatch', EXCESS: 'Excess', NO_OPEN_PO: 'No PO',
+  MISSING_FIELD: 'Missing detail', UNKNOWN_VENDOR: 'Unknown vendor', UNKNOWN_ITEM: 'Unknown item',
+  SUSPECTED_DUPLICATE: 'Possible re-billing', DUPLICATE_PHOTO: 'Photo used before',
 }
+
+type Lang = 'hi' | 'ta' | 'en'
+const YES: Record<Lang, string> = { hi: 'हाँ', ta: 'ஆமா', en: 'Yes' }
+const NO: Record<Lang, string> = { hi: 'नहीं', ta: 'இல்ல', en: 'No' }
+const ASK: Record<Lang, string> = {
+  hi: 'Sahi hai? “haan” boliye, ya tap karein', ta: 'Sariya? “aamaa” sollunga, illa tap pannunga', en: 'Is this right? Say “yes”, or tap',
+}
+const msgIn = (e: any, lang: Lang) => (lang === 'ta' ? e.message_ta : lang === 'en' ? e.message_en : e.message_hi) || e.message_en || e.message_hi
+const digitsOnly = (v: any) => String(v ?? '').replace(/\D/g, '')
 
 /** Show what changed after a correction, e.g. ~~4471~~ 4417. */
 function Diff({ now, before }: { now: any; before?: any }) {
@@ -36,9 +48,11 @@ function Row({ k, v }: { k: string; v: React.ReactNode }) {
 }
 
 /** The read-back as a printed goods-receipt slip: status band, the fields, the challan digits large. */
-export function ReadbackCard({ card, awaiting = false, onConfirm, onReject, onUndo, onClose }: {
-  card: Card; awaiting?: boolean; onConfirm: (draftId: string) => void; onReject?: () => void; onUndo: () => void; onClose: () => void
+export function ReadbackCard({ card, awaiting = false, queued = false, lang = 'hi', corrections = [], onConfirm, onReject, onUndo, onClose }: {
+  card: Card; awaiting?: boolean; queued?: boolean; lang?: string; corrections?: Correction[]
+  onConfirm: (draftId: string) => void; onReject?: () => void; onUndo: () => void; onClose: () => void
 }) {
+  const L: Lang = lang === 'ta' || lang === 'en' ? lang : 'hi'
   const [now, setNow] = useState(Date.now())
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 500); return () => clearInterval(t) }, [])
   const rb = card.readback ?? {}
@@ -46,6 +60,14 @@ export function ReadbackCard({ card, awaiting = false, onConfirm, onReject, onUn
   const undoLeft = card.postedAt ? Math.max(0, 120 - Math.floor((now - card.postedAt) / 1000)) : 0
   const pendingPM = card.posted?.pending_exceptions?.length > 0
   const isDelivery = !!rb.vendor
+  const single = (rb.lines?.length ?? 1) <= 1
+  // a correction spoken inside one sentence ("400… nahi nahi, 380") gives one draft: show it from the transcript
+  const qtyFix = single ? corrections.find((c) => c.to === digitsOnly(rb.qty)) : undefined
+  const chFix = corrections.find((c) => c.to === (digitsOnly(rb.challan_no) || digitsOnly(rb.challan_digits)))
+  const spaced = (d: string) => (String(rb.challan_digits ?? '').includes(' ') ? d.split('').join(' ') : d)
+  const qtyBefore = prev ? `${prev.qty} ${prev.uom}` : qtyFix ? `${qtyFix.from} ${rb.uom}` : undefined
+  const chBefore = single && prev?.challan_digits && prev.challan_digits !== rb.challan_digits ? prev.challan_digits : chFix ? spaced(chFix.from) : undefined
+  const corrected = isDelivery && !card.posted && ((qtyBefore != null && qtyBefore !== `${rb.qty} ${rb.uom}`) || chBefore != null)
 
   let title = 'Entry'
   let state: { label: string; tone: 'neutral' | 'warning' | 'positive' | 'negative' } = { label: 'Check and confirm', tone: 'neutral' }
@@ -69,16 +91,16 @@ export function ReadbackCard({ card, awaiting = false, onConfirm, onReject, onUn
       <div className="p-4">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className="spec">{title}{card.draft_id && !card.posted ? ` · ${card.draft_id}` : ''}</div>
-            <div className="mt-1"><Pill tone={state.tone}>{state.label}</Pill></div>
+            <div className="spec">{title}</div>
+            <div className="mt-1 flex flex-wrap gap-1.5"><Pill tone={state.tone}>{state.label}</Pill>{corrected && <Pill tone="signal">Corrected</Pill>}</div>
           </div>
-          <button className="press grid h-9 w-9 place-items-center rounded-[3px] text-muted hover:bg-raised" onClick={onClose} aria-label="Close"><Icon name="x" size={18} /></button>
+          <button className="press -mr-2 -mt-2 grid h-11 w-11 place-items-center rounded-[3px] text-muted hover:bg-raised" onClick={onClose} aria-label="Close"><Icon name="x" size={18} /></button>
         </div>
 
         {isDelivery && (
           <div className="mt-3 bg-ground px-3 py-2.5">
             <div className="spec">Challan no.</div>
-            <div className="tabular mt-0.5 text-[30px] font-semibold leading-none tracking-[0.18em]"><Diff now={rb.challan_digits} before={(rb.lines?.length ?? 1) <= 1 ? prev?.challan_digits : undefined} /></div>
+            <div className="tabular mt-0.5 text-[30px] font-semibold leading-none tracking-[0.18em]"><Diff now={rb.challan_digits} before={chBefore} /></div>
           </div>
         )}
 
@@ -95,7 +117,7 @@ export function ReadbackCard({ card, awaiting = false, onConfirm, onReject, onUn
             <>
               <Row k="Vendor" v={rb.vendor} />
               <Row k="Item" v={<>{rb.item}{rb.item_inferred_from_po && <span className="ml-1 text-xs font-normal text-muted">(from PO)</span>}</>} />
-              <Row k="Quantity" v={<span className="tabular"><Diff now={`${rb.qty} ${rb.uom}`} before={prev ? `${prev.qty} ${prev.uom}` : undefined} />
+              <Row k="Quantity" v={<span className="tabular"><Diff now={`${rb.qty} ${rb.uom}`} before={qtyBefore} />
                 {rb.po_expected_today != null && <span className={`ml-2 text-sm font-medium ${rb.po_expected_today !== rb.qty ? 'text-negative' : 'text-muted'}`}>PO {rb.po_expected_today}</span>}</span>} />
               {rb.qty_as_spoken && <Row k="You said" v={<span className="text-[15px] font-normal">{rb.qty_as_spoken}</span>} />}
               {rb.challan_qty != null && <Row k="On the challan" v={<span className="tabular">{rb.challan_qty} {rb.uom}</span>} />}
@@ -103,7 +125,7 @@ export function ReadbackCard({ card, awaiting = false, onConfirm, onReject, onUn
           )}
           {card.kind === 'attendance' && (
             <>
-              <Row k="Present" v={<span className="tabular">{rb.total}</span>} />
+              <Row k="Total present" v={<span className="tabular text-[22px]">{rb.total}</span>} />
               {Object.entries(rb.role_counts ?? {}).map(([r, n]) => <Row key={r} k={r.charAt(0).toUpperCase() + r.slice(1)} v={<span className="tabular">{String(n)}</span>} />)}
               <Row k="Absent" v={(rb.absent ?? []).join(', ') || '—'} />
             </>
@@ -117,7 +139,8 @@ export function ReadbackCard({ card, awaiting = false, onConfirm, onReject, onUn
             {card.exceptions!.map((e, i) => (
               <div key={i} className={`flex gap-2 rounded-[3px] px-3 py-2 text-sm ${e.next_action === 'BLOCK' ? 'bg-neg-bg text-neg-ink' : e.next_action === 'PROCEED' ? 'bg-pos-bg text-pos-ink' : 'bg-warn-bg text-warn-ink'}`}>
                 <Icon name={e.next_action === 'PROCEED' ? 'check' : 'alert'} size={16} className="mt-0.5" />
-                <span><b className="font-semibold">{EXC_LABEL[e.type] ?? e.type}</b> · {e.message_hi}</span>
+                <span><b className="font-semibold">{EXC_LABEL[e.type] ?? e.type}</b> · {msgIn(e, L)}
+                  {L !== 'en' && e.message_en && <span className="mt-0.5 block text-[13px] opacity-80">{e.message_en}</span>}</span>
               </div>
             ))}
           </div>
@@ -149,16 +172,16 @@ export function ReadbackCard({ card, awaiting = false, onConfirm, onReject, onUn
           <div className="mt-4">
             <div className={`mb-2 flex items-center gap-2 text-[13px] font-semibold ${awaiting ? 'text-ink' : 'text-muted'}`}>
               <span className={`h-2 w-2 rounded-full ${awaiting ? 'blink bg-signal' : 'bg-control'}`} />
-              {awaiting ? 'Sahi hai? Say “haan”, or tap' : 'Listen to the read-back…'}
+              {queued ? 'Munshi is reconnecting. Your tap will be sent when it is back.' : awaiting ? ASK[L] : 'Listen to the read-back…'}
             </div>
             <div className="grid grid-cols-[1.4fr_1fr] gap-2">
               <button disabled={!awaiting} onClick={() => onConfirm(card.draft_id!)}
                 className="press flex h-14 items-center justify-center gap-2 rounded-[3px] bg-positive text-[17px] font-bold text-white disabled:bg-raised disabled:text-steel">
-                <Icon name="check" size={20} stroke={2.5} />हाँ · Save
+                <Icon name="check" size={20} stroke={2.5} />{YES[L]}{L !== 'en' && <span className="text-[14px] font-semibold opacity-85">· Yes, save</span>}{L === 'en' && <span className="text-[14px] font-semibold opacity-85">· Save</span>}
               </button>
               <button disabled={!awaiting} onClick={() => onReject?.()}
                 className="press flex h-14 items-center justify-center gap-2 rounded-[3px] border border-control bg-surface text-[17px] font-bold text-negative hover:border-negative disabled:border-raised disabled:text-steel">
-                <Icon name="x" size={20} stroke={2.5} />नहीं
+                <Icon name="x" size={20} stroke={2.5} />{NO[L]}{L !== 'en' && <span className="text-[14px] font-semibold opacity-85">· No</span>}
               </button>
             </div>
           </div>
