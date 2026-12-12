@@ -42,8 +42,8 @@ const ERR_TEXT: Record<string, string> = {
 const EXAMPLES: Record<string, { text: string; lang: string; gloss: string }[]> = {
   'PNQ-B': [
     { text: 'Ambuja ka truck aaya hai, 400 bag… nahi nahi, 380 bag, challan 4417', lang: 'Hinglish', gloss: 'Ambuja’s truck came: 400 bags… no, 380 bags, challan 4417 (a correction mid-sentence)' },
-    { text: 'Inniki 23 workers vandhaanga, 4 mistri, Ramesh leave', lang: 'Tanglish', gloss: 'Today 23 workers came, 4 masons, Ramesh is on leave' },
-    { text: 'UltraTech truck arrived with 250 bags of cement, challan 6620', lang: 'English', gloss: 'A plain English delivery' },
+    { text: 'UltraTech lorry vandhuchu, challan 6620. 205 bag… illa illa, 250 bag', lang: 'Tanglish', gloss: 'UltraTech’s lorry came, challan 6620: 205 bags… no, 250 bags (a correction in Tamil)' },
+    { text: 'Tata truck arrived with 3 tons of 12 mm TMT, challan 9032', lang: 'English', gloss: 'A plain English delivery (tons are converted to kg)' },
   ],
   'MAA-C': [
     { text: 'Murugan lorry vandhurukku, 300 cft jalli… illa, 280 cft, challan 7720', lang: 'Tanglish', gloss: 'Murugan’s lorry came: 300 cft aggregate… no, 280 cft, challan 7720 (a correction)' },
