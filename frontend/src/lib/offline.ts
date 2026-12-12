@@ -13,6 +13,7 @@ export type OfflineEntry = {
   photo?: Blob
   gps?: { lat: number; lng: number; acc?: number }
   status: OfflineStatus
+  uploading_at?: number // when the last upload started: a tab closed mid-upload leaves 'uploading' behind
   result?: any
   error?: string
 }
@@ -20,24 +21,30 @@ export type OfflineEntry = {
 const DB = 'munshi-offline'
 const STORE = 'entries'
 
+let dbp: Promise<IDBDatabase> | null = null // one connection for the page, not one per call
 function open(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  dbp ??= new Promise<IDBDatabase>((resolve, reject) => {
     const r = indexedDB.open(DB, 1)
     r.onupgradeneeded = () => r.result.createObjectStore(STORE, { keyPath: 'id' })
-    r.onsuccess = () => resolve(r.result)
-    r.onerror = () => reject(r.error)
+    r.onsuccess = () => { r.result.onclose = () => { dbp = null }; resolve(r.result) }
+    r.onerror = () => { dbp = null; reject(r.error) }
   })
+  return dbp
 }
 
+/** Resolves when the transaction commits (not when the request succeeds): a write is durable before we move on. */
 async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const db = await open()
   return new Promise((resolve, reject) => {
     const t = db.transaction(STORE, mode)
     const req = fn(t.objectStore(STORE))
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error)
+    t.oncomplete = () => resolve(req.result)
+    t.onerror = () => reject(t.error ?? req.error)
+    t.onabort = () => reject(t.error ?? new Error('transaction aborted'))
   })
 }
+
+const STUCK_MS = 2 * 60_000
 
 export const putEntry = (e: OfflineEntry) => tx('readwrite', (s) => s.put(e))
 export const listEntries = async () => ((await tx('readonly', (s) => s.getAll())) as OfflineEntry[]).sort((a, b) => a.created_at - b.created_at)
@@ -47,8 +54,9 @@ export const deleteEntry = (id: string) => tx('readwrite', (s) => s.delete(id))
 export async function syncAll(onChange?: () => void): Promise<number> {
   let sent = 0
   for (const e of await listEntries()) {
-    if (!['queued', 'failed'].includes(e.status)) continue
-    await putEntry({ ...e, status: 'uploading' }); onChange?.()
+    const stuck = e.status === 'uploading' && Date.now() - (e.uploading_at ?? 0) > STUCK_MS
+    if (!['queued', 'failed'].includes(e.status) && !stuck) continue
+    await putEntry({ ...e, status: 'uploading', uploading_at: Date.now() }); onChange?.()
     try {
       const fd = new FormData()
       fd.append('client_id', e.id)
@@ -85,6 +93,10 @@ export class EntryRecorder {
     this.frames = []
     node.port.onmessage = (e) => this.frames.push(new Int16Array(e.data.pcm as ArrayBuffer))
     src.connect(node)
+    const sink = this.ctx.createGain() // Safari may skip process() on a node that doesn't reach the destination
+    sink.gain.value = 0
+    node.connect(sink).connect(this.ctx.destination)
+    this.ctx.resume().catch(() => {})
   }
 
   async stop(): Promise<Blob> {
