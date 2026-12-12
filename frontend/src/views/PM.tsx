@@ -34,10 +34,13 @@ export default function PM() {
   const [zoom, setZoom] = useState<string | null>(null)
   const first = useRef(true)
 
+  const [err, setErr] = useState<string | null>(null)
   const load = useCallback(async () => {
-    setItems(await api<Ap[]>(`/api/approvals?site=${me.site ?? 'PNQ-B'}&status=all&limit=60`))
+    try { setItems(await api<Ap[]>(`/api/approvals?site=${me.site ?? 'PNQ-B'}&status=all&limit=60`)) }
+    catch (e) { setErr(`Could not load approvals (${(e as Error).message}). Pull to refresh or try again.`) }
   }, [me.site])
-  useEffect(() => { load(); if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission() }, [load])
+  // permission for alerts is asked only when the PM taps "Turn on" (a prompt on page load is auto-denied by browsers)
+  useEffect(() => { load() }, [load])
   useEvents((e: BusEvent) => {
     if (e.kind === 'approval_requested' && !first.current) {
       feedback('pending')
@@ -55,7 +58,10 @@ export default function PM() {
       await api(`/api/approvals/${a.approval_id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ decision, note: notes[a.approval_id] || null }) })  // decider = logged-in PM (server-side)
       feedback(decision === 'approved' ? 'posted' : 'blocked')
+      setErr(null)
       await load()
+    } catch (e) {
+      setErr(`The decision was not saved (${(e as Error).message}). Check the network and tap again.`)
     } finally { setBusy(null) }
   }
 
@@ -161,16 +167,19 @@ export default function PM() {
       </header>
       <div className="hazard h-1.5" aria-hidden="true" />
 
-      {(invite || alerts === 'off') && (
+      {(invite || alerts === 'off' || err) && (
         <div className="mx-auto max-w-[1400px] space-y-2 px-3 pt-3 lg:px-4">
+          {err && (
+            <Notice tone="negative" icon="alert" action={<button className="grid h-11 w-11 shrink-0 place-items-center" onClick={() => setErr(null)} aria-label="Dismiss"><Icon name="x" size={18} /></button>}>{err}</Notice>
+          )}
           {alerts === 'off' && (
             <Notice tone="warning" icon="bell"
-              action={<Button size="sm" variant="primary" onClick={async () => { try { setAlerts(await enablePush()) } catch { setAlerts('off') } }}>Turn on</Button>}>
+              action={<Button size="md" variant="primary" onClick={async () => { try { setAlerts(await enablePush()) } catch { setAlerts('off') } }}>Turn on</Button>}>
               Get alerts for new approvals.
             </Notice>
           )}
           {invite && (
-            <Notice icon="user" action={<button onClick={() => setInvite(null)} aria-label="Dismiss"><Icon name="x" size={16} /></button>}>
+            <Notice icon="user" action={<button className="grid h-11 w-11 shrink-0 place-items-center" onClick={() => setInvite(null)} aria-label="Dismiss"><Icon name="x" size={18} /></button>}>
               {invite.startsWith('error') ? invite : <>Invite code, 1 use, valid 7 days: <b className="font-mono text-[15px] tracking-[0.15em]">{invite}</b></>}
             </Notice>
           )}

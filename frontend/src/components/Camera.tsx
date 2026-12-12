@@ -18,16 +18,23 @@ export function CameraOverlay({ kind, auto, onCapture, onClose }: {
     return () => stream?.getTracks().forEach((t) => t.stop())
   }, [auto])
 
+  const tries = useRef(0)
   useEffect(() => {
     if (count == null) return
     if (count === 0) { snap(); return }
     const t = setTimeout(() => setCount(count - 1), 900)
     return () => clearTimeout(t)
-  }, [count])
+  }, [count]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** Capture a frame. If the camera isn't streaming yet (slow phones), retry for up to ~3 s instead of doing nothing. */
   function snap() {
     const v = video.current
-    if (!v || !v.videoWidth) return
+    if (!v || !v.videoWidth) {
+      if (tries.current++ < 10) setTimeout(snap, 300)
+      else setErr('the camera did not start')
+      return
+    }
+    tries.current = 0
     const c = document.createElement('canvas')
     c.width = v.videoWidth; c.height = v.videoHeight
     c.getContext('2d')!.drawImage(v, 0, 0)

@@ -170,14 +170,17 @@ export default function Console() {
   const args = useRef(new Map<number, Record<string, any>>())
   const noise = useRef(new SiteNoise())
   const meterStop = useRef<null | (() => void)>(null)
-  const feedEnd = useRef<HTMLDivElement>(null)
+  const feedBox = useRef<HTMLDivElement>(null)
+  const stick = useRef(true) // follow new events only while the reader is at the bottom of the feed
   const refreshT = useRef<number | undefined>(undefined)
 
   const refresh = useCallback(() => {
     clearTimeout(refreshT.current)
     refreshT.current = window.setTimeout(async () => {
-      const [s, a] = await Promise.all([api(`/api/console/state?site=${site}`), api<any[]>(`/api/audit?site=${site}&limit=14`)])
-      setState(s); setAudit(a)
+      try {
+        const [s, a] = await Promise.all([api(`/api/console/state?site=${site}`), api<any[]>(`/api/audit?site=${site}&limit=14`)])
+        setState(s); setAudit(a)
+      } catch { /* keep the last good state; the next event retries */ }
     }, 250)
   }, [site])
   useEffect(() => { refresh() }, [refresh])
@@ -190,7 +193,9 @@ export default function Console() {
     if (['ledger_changed', 'human_decision', 'commit', 'latency', 'approval_requested'].includes(e.kind)) refresh()
     setEvents((l) => [...l, e].slice(-300))
   })
-  useEffect(() => { feedEnd.current?.scrollIntoView({ block: 'end' }) }, [events, tech])
+  // scroll the feed box itself (scrollIntoView also scrolled the page away from the GRN and audit tables)
+  useEffect(() => { const el = feedBox.current; if (el && stick.current) el.scrollTop = el.scrollHeight }, [events, tech])
+  useEffect(() => () => { noise.current.stop(); meterStop.current?.(); meterStop.current = null }, []) // leave the page: stop the mic
 
   async function toggleNoise() {
     if (noise.current.running) { noise.current.stop(); setNoiseOn(false); return }
@@ -260,7 +265,8 @@ export default function Console() {
                 ))}
               </div>
             </div>
-            <div className={`min-h-0 flex-1 space-y-1.5 overflow-y-auto p-4 ${tech ? 'bg-ink' : ''}`}>
+            <div ref={feedBox} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120 }}
+              className={`min-h-0 flex-1 space-y-1.5 overflow-y-auto p-4 ${tech ? 'bg-ink' : ''}`}>
               {story.length === 0 && (
                 <div className={`mx-auto mt-20 max-w-sm text-center text-[15px] ${tech ? 'text-white/70' : 'text-muted'}`}>
                   <Icon name="mic" size={28} className="mx-auto mb-2" />Open <b className={tech ? 'text-white' : 'text-ink'}>/site</b> on a phone and start talking. Every turn, check and decision appears here as it happens.
@@ -268,7 +274,6 @@ export default function Console() {
               )}
               {tech ? story.map((e) => <TechRow key={e.id} e={e} args={e.call_id ? args.current.get(e.call_id) : undefined} />)
                 : story.map((e) => <StoryItem key={e.id} e={e} />)}
-              <div ref={feedEnd} />
             </div>
           </section>
 
