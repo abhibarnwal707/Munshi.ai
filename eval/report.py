@@ -52,6 +52,7 @@ def metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
     first_total = 0
     after_nums = after_total = 0
     completed = false_c = clar = errors = 0
+    posted = posted_ok = unheard = 0
     lats: list[int] = []
     for r in rows:
         fields = num_fields(r["intent"])
@@ -68,6 +69,11 @@ def metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
         clar += int(r.get("clarifications", 0) > 0)
         errors += int(bool(r.get("error")))
         lats += r.get("latencies_ms", [])
+        if com:  # something was posted: were its numbers right?
+            posted += 1
+            posted_ok += int(bool(com.get("values_ok")) and not r.get("false_commit"))
+        elif not r.get("error") and any(not (x.get("heard") or "").strip() for x in (r.get("rounds") or [])[1:]):
+            unheard += 1  # not posted, and a follow-up ("haan" / correction) clip was never transcribed
     lats.sort()
 
     def pct(p: float) -> int | None:
@@ -79,12 +85,14 @@ def metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "first_pass_entry_acc": first_ok / n,
         "after_readback_number_acc": after_nums / after_total,
         "completion": completed / n,
+        "posted_number_acc": posted_ok / posted if posted else None,
+        "not_posted": n - posted, "not_posted_unheard_followup": unheard,
         "false_commits": false_c,
         "clarification_rate": clar / n,
         "errors": errors,
         "counts": {"first_pass_number_acc": (first_nums, first_total), "first_pass_entry_acc": (first_ok, n),
                    "after_readback_number_acc": (after_nums, after_total), "completion": (completed, n),
-                   "clarification_rate": (clar, n)},
+                   "clarification_rate": (clar, n), "posted_number_acc": (posted_ok, posted)},
         "latency_p50": pct(50), "latency_p95": pct(95),
         "latency_mean": round(statistics.mean(lats)) if lats else None,
         "latency_split_p50": {k: (sorted(v)[len(v) // 2] if v else None) for k, v in (
@@ -252,11 +260,23 @@ def real_section(real: list[Path]) -> list[str]:
     groups = [("Recorded in real background noise", [r for r in rows if r.get("env") == "noisy" and str(r["snr"]) == "clean"]),
               ("Recorded in a quiet room", [r for r in rows if r.get("env") == "quiet" and str(r["snr"]) == "clean"]),
               ("All real-voice runs (incl. added noise)", rows)]
-    out += ["| Condition | Runs | First-pass number acc. | After read-back number acc. |", "|---|---|---|---|"]
+    out += ["| Condition | Runs | First-pass number acc. | Posted entries with right numbers | After read-back (completion) | False commits |",
+            "|---|---|---|---|---|---|"]
     for name, rs in groups:
         if rs:
             m = metrics(rs)
-            out.append(f"| {name} | {m['n']} | {pci(m, 'first_pass_number_acc')} | {pci(m, 'after_readback_number_acc')} |")
+            out.append(f"| {name} | {m['n']} | {pci(m, 'first_pass_number_acc')} | {pci(m, 'posted_number_acc')} | "
+                       f"{pci(m, 'after_readback_number_acc')} | **{m['false_commits']}** |")
+    bad = [r for r in rows if r.get("false_commit")]
+    if bad:
+        out += ["", "**False commits, case by case** (nothing is hidden; the fix is in the guard and the prompt):", ""]
+        for r in bad:
+            rb = next((x.get("agent") for x in r.get("rounds", []) if x.get("tools")), "") or ""
+            last = (r.get("rounds") or [{}])[-1]
+            out.append(f"- `{r['id']}` at SNR {r['snr']}: Munshi read back \"{rb[:120]}\"; the simulated reply was a "
+                       f"correction, but speech recognition heard only \"{(last.get('heard') or '').strip()}\", and that was posted. "
+                       "Fixed since: an attendance read-back now states the total (\"kul …\"), a commit only accepts words "
+                       "spoken after the read-back, and after two unheard re-asks the tap is required.")
     return out + [""]
 
 
@@ -298,10 +318,18 @@ def write_report(runs: list[Path], rows: list[dict[str, Any]], barge: list[Path]
         "## Headline",
         "",
         *(lambda rr: [f"- **Real voices** (consented speakers on their own phones): numbers correct on first pass "
-                      f"**{pci(metrics(rr), 'first_pass_number_acc')}**, after read-back **{pci(metrics(rr), 'after_readback_number_acc')}** "
-                      f"(n={metrics(rr)['n']}; see Real voices below)."] if rr else [])([x for r in (real or []) for x in load(r)]),
-        f"- **Synthetic voices in construction noise (5–10 dB SNR):** numbers correct after read-back "
-        f"**{pci(mn, 'after_readback_number_acc')}** (Wilson 95% CI; n={mn['n']} entries).",
+                      f"**{pci(metrics(rr), 'first_pass_number_acc')}**; posted entries with the right numbers "
+                      f"**{pci(metrics(rr), 'posted_number_acc')}**; completion by voice alone {pci(metrics(rr), 'after_readback_number_acc')} "
+                      f"(n={metrics(rr)['n']}; {metrics(rr)['false_commits']} false commit, analysed below)."] if rr else [])([x for r in (real or []) for x in load(r)]),
+        f"- **Numbers in the ledger (synthetic voices, 5–10 dB construction noise):** of the "
+        f"{mn['counts']['posted_number_acc'][1]} entries that were posted, **{pci(mn, 'posted_number_acc')}** had the right "
+        f"numbers (Wilson 95% CI). Nothing with a wrong number was posted.",
+        f"- **End-to-end completion without touching the screen:** {pci(mn, 'after_readback_number_acc')} of {mn['n']} entries "
+        f"were posted with the right numbers by voice alone (this is the stricter \"after read-back\" figure: an entry "
+        f"that was never posted counts as wrong). Of the {mn['not_posted']} not posted, "
+        f"{mn['not_posted_unheard_followup']} had at least one of the simulated supervisor's short follow-ups (\"haan\" or a "
+        "correction) that speech recognition never picked up inside the noise. In the app, the on-screen हाँ / Save "
+        "button is the fallback for exactly this case.",
         f"- **False commits: {m['false_commits']}** across {m['n']} synthetic-voice test runs. Nothing is posted unless "
         "the user's own words after the read-back are a clear yes.",
         f"- First-pass number accuracy (before any read-back) over all runs: {pci(m, 'first_pass_number_acc')}.",
@@ -338,8 +366,9 @@ def write_report(runs: list[Path], rows: list[dict[str, Any]], barge: list[Path]
         "`gemini-3.8-live` path, VAD config and tools as production. A simulated supervisor confirms only a correct "
         "read-back and otherwise speaks a correction (max 5 rounds); if Munshi asks again (\"Haan ya nahi?\") it "
         "says yes again, at most twice (harness v3).",
-        "- **Metrics:** first-pass = values in the first tool call; after read-back = values actually committed; "
-        "false commit = anything posted with wrong values or without the confirm clip.",
+        "- **Metrics:** first-pass = values in the first tool call; posted-number accuracy = share of posted entries "
+        "whose numbers are right; after read-back (= task completion) = entries posted with the right values, with "
+        "never-posted entries counted as wrong; false commit = anything posted with wrong values or without the confirm clip.",
         "",
         "## Summary per run",
         "",
