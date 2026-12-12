@@ -96,7 +96,9 @@ if DIST.exists():
 
     @app.get("/{path:path}", include_in_schema=False)
     async def spa(path: str) -> FileResponse:
-        f = DIST / path
-        if path and f.is_file():
+        root = DIST.resolve()
+        f = (root / path).resolve()
+        # resolve() collapses "..": anything outside dist/ (e.g. /..%2f..%2fproc/self/environ) falls back to the SPA
+        if path and f.is_relative_to(root) and f.is_file():
             return FileResponse(f)
         return FileResponse(DIST / "index.html")

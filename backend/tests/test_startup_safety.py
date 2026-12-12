@@ -56,3 +56,14 @@ async def test_migrations_match_models(tmp_path) -> None:  # type: ignore[no-unt
         tables = set(await conn.run_sync(lambda c: inspect(c).get_table_names()))
     await eng.dispose()
     assert tables - {"alembic_version"} == set(Base.metadata.tables)
+
+
+async def test_spa_route_cannot_escape_dist(client: httpx.AsyncClient) -> None:
+    """Encoded ../ in the SPA catch-all must never serve files outside frontend/dist."""
+    from app.main import DIST
+    if not DIST.exists():
+        pytest.skip("frontend/dist not built")
+    for p in ("/..%2f..%2fbackend%2fpyproject.toml", "/%2e%2e/%2e%2e/backend/pyproject.toml",
+              "/..%2f..%2f..%2f..%2f..%2fetc%2fpasswd"):
+        r = await client.get(p)
+        assert "[project]" not in r.text and "root:" not in r.text, p
