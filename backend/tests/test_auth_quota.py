@@ -153,3 +153,15 @@ async def test_ask_is_pm_only(client: httpx.AsyncClient) -> None:
     r = await client.post("/api/ask", json={"question": "which vendor?"}, headers={"Authorization": f"Bearer {sup['token']}"})
     assert r.status_code == 403
     assert (await client.post("/api/ask", json={"question": "x"})).status_code == 401
+
+
+def test_quota_boost_only_for_listed_emails(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from app.config import get_settings
+    from app.services.quota import limits_for
+
+    s = get_settings()
+    monkeypatch.setattr(s, "quota_boost_emails", "Owner@Example.com, rec@example.com")
+    monkeypatch.setattr(s, "quota_boost_minutes_per_day", 90)
+    assert limits_for("supervisor", "owner@example.com")["minutes_per_day"] == 90
+    assert limits_for("supervisor", "ramesh@munshi.demo")["minutes_per_day"] == s.quota_supervisor_minutes_per_day
+    assert limits_for("supervisor", None)["minutes_per_day"] == s.quota_supervisor_minutes_per_day

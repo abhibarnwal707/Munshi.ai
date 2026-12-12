@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     google_genai_use_vertexai: bool = True
 
     live_model: str = "gemini-3.8-live"
-    live_fallback_model: str = "gemini-live-2.5-flash-native-audio"
+    live_fallback_model: str = ""  # optional; the 2.5 native-audio model retires on Vertex on 2026-12-13
     vision_model: str = "gemini-3.8-flash"
     text_model: str = "gemini-3.8-flash"
     vision_location: str = "global"
@@ -65,6 +65,10 @@ class Settings(BaseSettings):
     # --- AI usage limits (per user unless noted) ---
     quota_enabled: bool = True
     quota_supervisor_minutes_per_day: int = 20
+    # Owner/recording accounts that need more voice minutes on demo day (comma-separated emails). Keep the PUBLIC
+    # judge accounts out of it: their limits protect the credits. The project-wide token ceiling still applies.
+    quota_boost_emails: str = ""
+    quota_boost_minutes_per_day: int = 90
     quota_pm_minutes_per_day: int = 10
     quota_tokens_per_day: int = 300_000
     quota_sessions_per_day: int = 40

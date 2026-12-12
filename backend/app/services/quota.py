@@ -33,9 +33,12 @@ class Allowance:
     tokens_left: int = 0
 
 
-def limits_for(role: str) -> dict[str, int]:
+def limits_for(role: str, email: str | None = None) -> dict[str, int]:
     s = get_settings()
     minutes = s.quota_pm_minutes_per_day if role == "pm" else s.quota_supervisor_minutes_per_day
+    boosted = {e.strip().lower() for e in s.quota_boost_emails.split(",") if e.strip()}
+    if email and email.lower() in boosted:
+        minutes = max(minutes, s.quota_boost_minutes_per_day)
     return {"minutes_per_day": minutes, "tokens_per_day": s.quota_tokens_per_day, "photos_per_day": s.quota_photos_per_day,
             "sessions_per_day": s.quota_sessions_per_day, "session_max_minutes": s.session_max_minutes}
 
@@ -53,7 +56,7 @@ async def usage_today(user: User) -> dict[str, Any]:
     async with session_factory()() as db:
         r = await _row(db, user.id, clock.today_in())
         await db.commit()
-        lim = limits_for(user.role)
+        lim = limits_for(user.role, user.email)
         return {"live_seconds": r.live_seconds, "tokens": r.tokens, "sessions": r.sessions, "photos": r.photos,
                 "off_topic_turns": r.off_topic_turns, "limits": lim, "enabled": get_settings().quota_enabled,
                 "minutes_left": max(0, round((lim["minutes_per_day"] * 60 - r.live_seconds) / 60, 1))}
@@ -66,7 +69,7 @@ async def can_start_session(user: User) -> Allowance:
     if user.id in ACTIVE:
         return Allowance(False, "already_live", "You already have a live session open on another device or tab. "
                          "Close it first. / Aapka ek session pehle se chal raha hai.")
-    lim = limits_for(user.role)
+    lim = limits_for(user.role, user.email)
     async with session_factory()() as db:
         r = await _row(db, user.id, clock.today_in())
         total_tokens = (await db.execute(select(func.coalesce(func.sum(UsageDaily.tokens), 0))
