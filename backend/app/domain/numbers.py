@@ -96,15 +96,24 @@ _ta(100, "nooru", "nuru", "nootri", "நூறு", "நூற்று")
 _ta(200, "irunooru", "irunuru", "irunootri", "irunootru", "இருநூறு", "இருநூற்று")
 _ta(300, "munnooru", "munnuru", "munnootri", "munnootru", "முந்நூறு", "முன்னூறு", "முந்நூற்று", "முன்னூற்று")
 _ta(400, "naanooru", "nanuru", "naanootri", "naanootru", "நானூறு", "நானூற்று")
-_ta(500, "ainooru", "ainnuru", "ainootri", "ainootru", "ஐந்நூறு", "ஐநூறு", "ஐந்நூற்று", "ஐநூற்று")
+_ta(500, "anjooru", "anjnooru", "ainooru", "ainnuru", "ainootri", "ainootru", "ஐந்நூறு", "ஐநூறு", "ஐந்நூற்று", "ஐநூற்று")
 _ta(600, "arunooru", "arunuru", "arunootri", "அறுநூறு", "அறுநூற்று")
 _ta(700, "ezhunooru", "ezhunuru", "ezhunootri", "எழுநூறு", "எழுநூற்று")
 _ta(800, "ennooru", "ennuru", "ennootri", "எண்ணூறு", "எண்ணூற்று")
 _ta(900, "thollaayiram", "tholayiram", "தொள்ளாயிரம்")
+# Compound thousands are single words in Tamil ("rendaayiram" = 2000); "-thu/-ttu" forms combine ("...aayirathu anjooru").
+for _v, _forms in {2000: ("rendaayiram", "irandaayiram", "rendaayirathu", "ரெண்டாயிரம்", "இரண்டாயிரம்", "ரெண்டாயிரத்து", "இரண்டாயிரத்து"),
+                   3000: ("moovaayiram", "moovaayirathu", "மூவாயிரம்", "மூவாயிரத்து"),
+                   4000: ("naalaayiram", "naalaayirathu", "நாலாயிரம்", "நான்காயிரம்", "நாலாயிரத்து"),
+                   5000: ("anjaayiram", "ainthaayiram", "anjaayirathu", "ஐந்தாயிரம்", "அஞ்சாயிரம்", "ஐந்தாயிரத்து"),
+                   6000: ("aaraayiram", "ஆறாயிரம்"), 7000: ("ezhaayiram", "ஏழாயிரம்"), 8000: ("ettaayiram", "எட்டாயிரம்"),
+                   10000: ("pathaayiram", "பத்தாயிரம்")}.items():
+    _ta(_v, *_forms)
 
 # Scale words.
 _HUNDRED = {"sau", "hundred", "hundreds", "सौ", "हंड्रेड"}
-_THOUSAND = {"hazaar", "hazar", "hajar", "thousand", "थाउज़ेंड", "थाउजेंड", "हज़ार", "हजार", "aayiram", "ayiram", "ஆயிரம்"}
+_THOUSAND = {"hazaar", "hazar", "hajar", "thousand", "थाउज़ेंड", "थाउजेंड", "हज़ार", "हजार", "aayiram", "ayiram", "ஆயிரம்",
+             "aayirathu", "ayirathu", "aayiraththu", "ஆயிரத்து"}
 _LAKH = {"lakh", "lac", "लाख", "latcham", "லட்சம்"}
 
 # Fraction prefixes / words.
@@ -112,9 +121,13 @@ _FRACTION_WORDS = {"dedh": Decimal("1.5"), "derh": Decimal("1.5"), "डेढ़
                    "dhai": Decimal("2.5"), "dhaai": Decimal("2.5"), "adhai": Decimal("2.5"), "ढाई": Decimal("2.5"),
                    "half": Decimal("0.5"), "aadha": Decimal("0.5"), "adha": Decimal("0.5"), "आधा": Decimal("0.5"),
                    "arai": Decimal("0.5"), "அரை": Decimal("0.5")}
-_FRACTION_PREFIX = {"saade": Decimal("0.5"), "sade": Decimal("0.5"), "साढ़े": Decimal("0.5"), "साढे": Decimal("0.5"),
-                    "sava": Decimal("0.25"), "sawa": Decimal("0.25"), "सवा": Decimal("0.25"),
-                    "paune": Decimal("-0.25"), "पौने": Decimal("-0.25")}
+_FRACTION_PREFIX = {"saade": Decimal("0.5"), "sade": Decimal("0.5"), "saadhe": Decimal("0.5"), "sadhe": Decimal("0.5"),
+                    "saadey": Decimal("0.5"), "sadey": Decimal("0.5"), "saadhey": Decimal("0.5"), "साढ़े": Decimal("0.5"), "साढे": Decimal("0.5"),
+                    "sava": Decimal("0.25"), "sawa": Decimal("0.25"), "savaa": Decimal("0.25"), "सवा": Decimal("0.25"),
+                    "paune": Decimal("-0.25"), "pone": Decimal("-0.25"), "पौने": Decimal("-0.25")}
+
+# "challan double four one seven" -> 4417
+_REPEAT = {"double": 2, "triple": 3, "डबल": 2, "ट्रिपल": 3, "டபுள்": 2, "ட்ரிபிள்": 3}
 
 # Correction / retraction markers (single tokens, compared lower-cased). A number followed by one of these
 # (skipping only unit words and punctuation) is treated as retracted: "400 bag... nahi nahi, 380".
@@ -135,9 +148,13 @@ UNIT_TOKENS = {
     "சிஎஃப்டி", "சிஎப்டி", "சி.எஃப்.டி", "சென்டி", "யூனிட்", "மூட்டைகள்", "bags.", "cft.", "brass.",
 }
 
+_TON = {"ton", "tons", "tonne", "tonnes", "tan", "टन", "டன்"}
+_KG = {"kg", "kgs", "kilo", "kilos", "किलो", "கிலோ"}
+
 # Words that introduce a challan / document number: numbers after them are codes, not quantities.
 CHALLAN_KEYS = {"challan", "chalan", "chalaan", "chaalan", "challen", "invoice", "bill", "dc", "चालान", "चलान",
-                "சலான்", "சல்லு", "சலான", "சல்லான்", "சலன்"}
+                "சலான்", "சல்லு", "சலான", "சல்லான்", "சலன்", "செல்லன்", "செல்லான்", "செலான்", "செல்லன", "சேலான்",
+                "chellan", "chelan", "challanu", "chalanu"}
 _NUMBER_WORDS = {"number", "no", "num", "nambar", "numbar", "नंबर", "नम्बर", "நம்பர்", "எண்", "is", "hai", "है"}
 
 def _norm_roman(word: str) -> str:
@@ -197,6 +214,8 @@ _HUNDRED_N = {_norm_roman(w) if w.isascii() else _norm_deva(w) for w in _HUNDRED
 _THOUSAND_N = {_norm_roman(w) if w.isascii() else _norm_deva(w) for w in _THOUSAND}
 _LAKH_N = {_norm_roman(w) if w.isascii() else _norm_deva(w) for w in _LAKH}
 _FRAC_N = {(_norm_roman(k) if k.isascii() else _norm_deva(k)): v for k, v in _FRACTION_WORDS.items()}
+_EN_TENS_N = {_norm_roman(w) for w in _EN_TENS}
+_EN_UNITS_N = {_norm_roman(w) for w in _EN_UNITS[1:10]}
 _FRAC_PREFIX_N = {(_norm_roman(k) if k.isascii() else _norm_deva(k)): v for k, v in _FRACTION_PREFIX.items()}
 
 _TOKEN_RE = re.compile(r"\d+(?:\.\d+)?|[^\W\d_]+(?:[ऀ-ॿ஀-௿]*)|[,.\-]", re.UNICODE)
@@ -300,8 +319,10 @@ def extract_numbers(text: str) -> list[NumberMention]:
                 i = j
                 continue
 
-        # ---- Arabic numerals: "380", "4471", "1.5"
-        if kind == "arabic" and val is not None:
+        # ---- Arabic numerals: "380", "4471", "1.5" ("3 sau 80" / "2 hazaar 500" go through the word branch below)
+        nxt_kind = _lookup(toks[i + 1])[0] if i + 1 < n else ""
+        if kind == "arabic" and val is not None and not (
+                nxt_kind in ("hundred", "thousand", "lakh") and val == val.to_integral_value() and val < 1000):
             j = i + 1
             total = val
             k2 = _lookup(toks[j])[0] if j < n else ""
@@ -335,7 +356,16 @@ def extract_numbers(text: str) -> list[NumberMention]:
                 i += 1
                 # "dedh sau" -> 150, "dedh hazaar" -> 1500
                 continue
-            if k == "num" and v is not None:
+            if k == "arabic" and v is not None and (v != v.to_integral_value() or len(toks[i]) > 4):
+                break  # "4471" after a number word is a separate mention, not an addend
+            if k in ("num", "arabic") and v is not None:
+                # English colloquial hundreds: "one twenty" = 120, "two fifty" = 250
+                if (k == "num" and toks[i].isascii() and 1 <= current <= 9 and total == 0 and consumed
+                        and _norm_roman(toks[i]) in _EN_TENS_N and toks[i - 1].isascii()
+                        and _norm_roman(toks[i - 1]) in _EN_UNITS_N):
+                    current = current * 100 + v
+                    i += 1
+                    continue
                 if current == 0 or (current == current.to_integral_value() and v < _place(current)
                                     and _place(current) >= 10):
                     current += v
@@ -402,9 +432,36 @@ def _final(text: str, kind: Kind) -> list[NumberMention]:
     return kept or mentions[-1:]
 
 
+def _read_digits(toks: list[str], k: int) -> tuple[str, int]:
+    """Read a spoken/written digit string starting at token k: arabic numbers of any length, digit words and
+    "double/triple <digit>" are joined ("889 paanch" -> "8895", "double four one seven" -> "4417"). Returns (digits, end)."""
+    digits = ""
+    while k < len(toks):
+        kind, val = _lookup(toks[k])
+        rep = _REPEAT.get(toks[k].lower())
+        if rep and k + 1 < len(toks):
+            k2, v2 = _lookup(toks[k + 1])
+            if (k2 == "arabic" and len(toks[k + 1]) == 1) or (k2 == "num" and v2 is not None and 0 <= v2 <= 9):
+                digits += str(int(v2)) * rep  # type: ignore[arg-type]
+                k += 2
+                continue
+            break
+        if kind == "arabic" and toks[k].isdigit():
+            digits += toks[k]
+        elif kind == "num" and val is not None and 0 <= val <= 9:
+            digits += str(int(val))
+        elif toks[k] in ("-",) and digits:
+            pass
+        else:
+            break
+        k += 1
+    return digits, k
+
+
 def _challan_sequences(toks: list[str]) -> list[tuple[str, int, int]]:
-    """Digit strings spoken after a challan keyword: arabic numbers of any length and digit words are joined
-    ("challan 889 paanch" -> "8895", "चालान चार चार सात एक" -> "4471"). Returns (digits, start, end)."""
+    """Digit strings spoken after a challan keyword ("challan 889 paanch" -> "8895", "चालान चार चार सात एक" -> "4471").
+    A sequence that is retracted ("challan 4471 nahi nahi 4417") is followed by its replacement, which is read as a
+    challan number too even though no keyword precedes it. Returns (digits, start, end)."""
     out = []
     j = 0
     while j < len(toks):
@@ -412,20 +469,21 @@ def _challan_sequences(toks: list[str]) -> list[tuple[str, int, int]]:
             k = j + 1
             while k < len(toks) and (toks[k].lower() in _NUMBER_WORDS or toks[k] in _PUNCT):
                 k += 1
-            start, digits = k, ""
-            while k < len(toks):
-                kind, val = _lookup(toks[k])
-                if kind == "arabic" and toks[k].isdigit():
-                    digits += toks[k]
-                elif kind == "num" and val is not None and 0 <= val <= 9:
-                    digits += str(int(val))
-                elif toks[k] in ("-",) and digits:
-                    pass
-                else:
-                    break
-                k += 1
+            start = k
+            digits, k = _read_digits(toks, k)
             if len(digits) >= 2:
                 out.append((digits, start, k))
+                # replacement after a correction marker: "4471 nahi nahi, 4417" / "4471 sorry, challan 4417"
+                while _retracted(toks, k):
+                    m = k
+                    while m < len(toks) and (toks[m] in _PUNCT or _is_marker(toks, m) or toks[m].lower() in UNIT_TOKENS
+                                             or toks[m].lower() in _NUMBER_WORDS or toks[m].lower() in CHALLAN_KEYS):
+                        m += 1
+                    rd, rk = _read_digits(toks, m)
+                    if len(rd) < 3 or _unit_tagged(toks, rk):  # "4471 nahi, 380 bag" corrects a quantity
+                        break
+                    out.append((rd, m, rk))
+                    k = rk
             j = k
         else:
             j += 1
@@ -471,10 +529,20 @@ def quantity_with_confidence(text: str) -> tuple[Decimal | None, bool]:
         after = [m for m in mentions if m.start > markers[-1]]
         if after:  # "5000 eent aayi hai... nahi, 4500" -> the value after the last correction wins
             tagged_after = [m for m in after if _unit_tagged(toks, m.end)]
-            return (tagged_after or after)[0].value, True
+            pick = (tagged_after or after)[0]
+            # "ruko, 10 bag phate hain, 370 hi lenge": two numbers after the marker and the pick isn't the last -> unsure
+            return pick.value, len(after) == 1 or pick is after[-1]
     kept = [m for m in mentions if not _retracted(toks, m.end)] or mentions[-1:]
     tagged = [m for m in kept if _unit_tagged(toks, m.end)]
-    return (tagged or kept)[-1].value, bool(tagged)
+    # "2 ton 500 kg": one weight in two units. Return it in kg but NOT confident: the tool may pass 2.5 (ton) or
+    # 2500 (kg), and an unsure parse must never trigger a re-ask.
+    for a, b in zip(tagged, tagged[1:], strict=False):
+        if toks[a.end].lower() in _TON and toks[b.end].lower() in _KG and b.start <= a.end + 2:
+            return a.value * 1000 + b.value, False
+    chosen = (tagged or kept)[-1]
+    # "10 bag phate hue hain, 370 hi lenge": the unit-tagged number is not the last one said, so the parse is unsure
+    # (the tool's value stands; an unsure parse never triggers a re-ask).
+    return chosen.value, bool(tagged) and chosen is kept[-1]
 
 
 def final_quantity(text: str) -> Decimal | None:
