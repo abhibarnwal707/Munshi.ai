@@ -58,6 +58,15 @@ async def drain(timeout: float = 10) -> None:
 
 REASK = {"hi": "Haan ya nahi?", "ta": "Aamaa illaya?", "en": "Yes or no?"}
 POSTABLE = ("PROCEED", "POST_WITH_APPROVAL")
+# after the answer to a read-back is lost twice in noise, only a tap can confirm (real-voice pilot false commit)
+TAP_ASK = {"hi": "Shor zyada hai. Screen par hara HAAN button dabaiye, ya NAHI.",
+           "ta": "Sathham adhigam. Screen-la pachai AAMAA button-a amukkunga, illa NAHI.",
+           "en": "It's too noisy. Please tap the green YES button on the screen, or NO."}
+# spoken/shown when the model connection cannot be restored; never the raw exception text
+MODEL_DOWN = {"hi": "Munshi abhi jawab nahi de pa raha. Mic dobara dabaiye, ya Type karke entry kijiye.",
+              "ta": "Munshi ippo badhil solla mudiyala. Mic-a thirumba amukkunga, illa Type pannunga.",
+              "en": "Munshi can't reach the voice model right now. Tap the mic to try again, or type the entry."}
+APP_RESTARTS = 1  # ADK already reconnects transparently with the resumption handle; one extra app-level try
 
 
 def pcm_rms(chunk: bytes) -> float | None:
@@ -169,7 +178,7 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
     await quota.record(who.id, sessions=1)
     names = {w["name"].split()[0].lower() for w in ctx["workers"]} | \
             {v["name"].split()[0].lower() for v in ctx["vendors"]}
-    guard = {"last_activity": time.time(), "tokens": 0, "off_topic": 0, "ended": None}
+    guard: dict[str, Any] = {"last_activity": time.time(), "tokens": 0, "off_topic": 0, "ended": None}
     send_lock = asyncio.Lock()
 
     async def send_json(obj: dict[str, Any]) -> None:
@@ -190,6 +199,8 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
 
     async with session_factory()() as db:
         adopted = await offline.adopt_into_session(db, who.id, sid)  # entries recorded with no network
+        if parked:
+            await ledger.refresh_drafts(db, sid)  # they are read back again now: restart the staleness clock
         drafts = await ledger.basket(db, sid) if (parked or adopted) else []
         simple = await ledger.open_simple_drafts(db, sid) if adopted else []
     if adopted:
@@ -208,8 +219,12 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
             await send_json({"type": "basket", "basket": drafts, "resumed": True})
     elif greet:
         st.say_system(session_start_event(ctx, lang, who.name))
+    st.flush_system()  # PM decisions that arrived while the phone was disconnected (resume.restore)
 
-    vad = {"floor": 300.0, "frames": 0, "last_voice": 0.0, "spoke": False, "awaiting": False, "heard_at": 0.0}
+    # heard: the model transcribed user speech in this turn. Only then is a latency sample real: an RMS spike
+    # from a jackhammer, or a turn the server started (PM decision, re-ask), must never produce a latency number.
+    vad = {"floor": 300.0, "frames": 0, "last_voice": 0.0, "spoke": False, "awaiting": False, "heard_at": 0.0,
+           "heard": False}
 
     def server_vad(chunk: bytes) -> None:
         rms = pcm_rms(chunk)
@@ -223,6 +238,7 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
             if vad["frames"] >= 3 and not agent_state["speaking"]:
                 if not vad["awaiting"]:
                     st.turn_tool_ms = 0.0  # a new user turn starts the tool-time count
+                    vad["heard"] = False
                 vad["spoke"], vad["awaiting"], vad["heard_at"] = True, True, 0.0
         else:
             vad["frames"] = 0
@@ -230,7 +246,7 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
 
     agent_state = {"speaking": False}
     # confirmation mode: after a read-back, wait for haan/nahi; re-ask in one word if the answer is lost in noise
-    confirm: dict[str, Any] = {"ids": [], "since": None, "reasked": 0, "reask_turn": False}
+    confirm: dict[str, Any] = {"ids": [], "since": None, "reasked": 0, "reask_turn": False, "tap_asked": False}
     # the phone keeps playing for seconds after the model's turn_complete: track when playback really ends
     playback = {"until": 0.0}
     side_tasks: set[asyncio.Task[None]] = set()
@@ -252,7 +268,7 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
             confirm["since"] = None
             return
         if ids != confirm["ids"]:
-            confirm["reasked"] = 0
+            confirm["reasked"], confirm["tap_asked"] = 0, False
         # start the silence timer when the read-back has finished PLAYING, not when the model finished sending it
         confirm.update(ids=ids, since=max(time.time(), playback["until"]))
         await send_json({"type": "await_confirm", "draft_ids": ids})
@@ -300,7 +316,9 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
                     return await (vision.read_plate(img, mime) if kind == "truck" else vision.read_challan(img, mime))
 
                 # start reading now: by the time the model calls read_challan the result is (nearly) ready
-                st.vision_tasks[m["photo_id"]] = asyncio.create_task(_prefetch(m["photo_id"], what))
+                vt = asyncio.create_task(_prefetch(m["photo_id"], what))
+                vt.add_done_callback(lambda t: t.cancelled() or t.exception())  # mark the error as retrieved
+                st.vision_tasks[m["photo_id"]] = vt
                 bus.publish("photo", session_id=sid, site=st.site_code, photo_id=m["photo_id"], photo_kind=what)
                 tool = "read_truck_plate" if what == "truck" else "read_challan"
                 st.say_system(f"The supervisor uploaded a {what} photo (photo_id={m['photo_id']}). Call {tool} now, "
@@ -321,14 +339,19 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
                 if r.get("ok"):
                     from app.agent.tools import after_commit
 
+                    st.tap_required = False
+                    confirm.update(ids=[], since=None, reasked=0, tap_asked=False)
                     await after_commit(st, r)
                 st.say_system(f"The supervisor tapped Confirm. commit result: {json.dumps(r, default=str)[:1500]}. "
                               "Tell them the outcome in one short sentence. Do not call commit_entry again.")
             elif kind == "reject_tap":  # the big NAHI button: discard what was read back and ask what is wrong
-                async with session_factory()() as db:
-                    n = await ledger.discard_draft(db, session_id=sid)
+                only = [str(i) for i in (m.get("draft_ids") or ([m["draft_id"]] if m.get("draft_id") else []))
+                        if str(i) != "all"]
+                async with session_factory()() as db:  # only the card's drafts; other basket entries survive
+                    n = await ledger.discard_draft(db, session_id=sid, draft_ids=only or None)
                 st.reset_entry()
-                confirm.update(ids=[], since=None, reasked=0)
+                st.tap_required = False
+                confirm.update(ids=[], since=None, reasked=0, tap_asked=False)
                 await send_json({"type": "cleared"})
                 bus.publish("reject_tap", session_id=sid, site=st.site_code, discarded=n)
                 st.say_system("The supervisor tapped NAHI (no) on the read-back; the draft was discarded. Ask in one "
@@ -353,14 +376,20 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
             try:
                 await model_stream()
             except Exception as e:  # a dropped Live connection ("no close frame") is transient: resume it
-                if not _transient(e) or restarts >= 3:
+                if not _transient(e) or restarts >= APP_RESTARTS:
                     raise
                 log.warning("model connection dropped in session %s: %r", sid, e)
-            if guard["ended"] or restarts >= 3:
+            if guard["ended"]:
+                return
+            if restarts >= APP_RESTARTS:  # never just hang up in silence: say why and how to continue
+                guard["ended"] = "model_unavailable"
+                bus.publish("model_unavailable", session_id=sid, site=st.site_code)
+                await send_json({"type": "ended", "code": "model_unavailable",
+                                 "message": MODEL_DOWN.get(st.lang, MODEL_DOWN["hi"]), "lang": st.lang})
                 return
             restarts += 1
-            log.warning("model stream ended in session %s; resuming (%d/3, handle=%s)", sid, restarts,
-                        bool(st.resume_handle))
+            log.warning("model stream ended in session %s; resuming (%d/%d, handle=%s)", sid, restarts,
+                        APP_RESTARTS, bool(st.resume_handle))
             bus.publish("model_reconnect", session_id=sid, site=st.site_code, n=restarts,
                         with_handle=bool(st.resume_handle))
             if q.closed:
@@ -375,13 +404,16 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
             upd = getattr(ev, "live_session_resumption_update", None)
             if upd is not None and getattr(upd, "new_handle", None):
                 st.resume_handle = upd.new_handle  # kept for the next reconnect
-            if ev.error_code:
-                await send_json({"type": "error", "code": ev.error_code, "message": ev.error_message})
+            if ev.error_code:  # details go to the log and the console; the supervisor gets a short line
+                log.warning("model error in session %s: %s %s", sid, ev.error_code, ev.error_message)
+                await send_json({"type": "error", "code": "model_error",
+                                 "message": MODEL_DOWN.get(st.lang, MODEL_DOWN["hi"]), "lang": st.lang})
                 bus.publish("error", session_id=sid, site=st.site_code, code=ev.error_code, message=ev.error_message)
             if ev.input_transcription and ev.input_transcription.text:
                 t = ev.input_transcription.text
                 final = not ev.partial
                 confirm["since"] = None  # the model heard the user (RMS alone can't tell speech from a jackhammer)
+                vad["heard"] = True
                 if final and vad["awaiting"] and not vad["heard_at"]:
                     vad["heard_at"] = time.perf_counter()  # proxy for "the model decided the user's turn ended"
                 if final:
@@ -395,6 +427,7 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
                         guard["off_topic"] = 0
                 await send_json({"type": "transcript", "role": "user", "text": t, "partial": not final})
             if ev.output_transcription and ev.output_transcription.text:
+                st.on_agent_output()
                 if not agent_speaking:
                     st.on_agent_speaking()
                     agent_speaking = True
@@ -411,12 +444,14 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
                             now_pc = time.perf_counter()
                             ms = round((now_pc - vad["last_voice"]) * 1000)
                             vad["awaiting"] = vad["spoke"] = False
-                            if 0 < ms < 15000:
+                            if 0 < ms < 15000 and vad["heard"]:
                                 split = latency_split(ms, vad["last_voice"], vad["heard_at"], st.turn_tool_ms)
                                 bus.publish("latency", session_id=sid, site=st.site_code, turn_id=st.turn_id,
                                             latency_ms=ms, source="server", **split)
                                 await send_json({"type": "latency", "latency_ms": ms, **split})
                         agent_state["speaking"] = True
+                        st.agent_busy = True
+                        st.on_agent_output()
                         if not agent_speaking:
                             st.on_agent_speaking()
                             agent_speaking = True
@@ -427,16 +462,19 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
                 playback["until"] = time.time()  # the client flushed its buffer
                 agent_speaking = False
                 agent_state["speaking"] = False
+                st.agent_busy = False
                 await send_json({"type": "interrupted"})
                 bus.publish("interrupted", session_id=sid, site=st.site_code, turn_id=st.turn_id)
             if ev.turn_complete:
                 agent_speaking = False
                 agent_state["speaking"] = False
+                st.agent_busy = False
                 await send_json({"type": "turn_complete"})
+                st.flush_system()  # server events held back so they didn't cut this turn short
                 # own task: a socket close cancels downstream, and must not cut a DB query in half (leaked connection)
-                t = asyncio.create_task(after_agent_turn())
-                side_tasks.add(t)
-                t.add_done_callback(side_tasks.discard)
+                at = asyncio.create_task(after_agent_turn())
+                side_tasks.add(at)
+                at.add_done_callback(side_tasks.discard)
             if ev.usage_metadata:
                 um = ev.usage_metadata
                 guard["tokens"] = max(guard["tokens"], um.total_token_count or 0)
@@ -474,6 +512,18 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
                 q_text = REASK.get(st.lang, REASK["hi"])
                 st.say_system(f"No answer was heard to your read-back (noise). Ask ONLY this, nothing else: "
                               f"\"{q_text}\". Do not repeat the read-back.")
+            elif (confirm["ids"] and confirm["since"] is not None and s.confirm_reask_seconds > 0
+                    and not agent_state["speaking"] and confirm["reasked"] >= s.confirm_reask_max
+                    and not confirm["tap_asked"] and time.time() - confirm["since"] >= s.confirm_reask_seconds):
+                # answers were lost in noise twice: a mis-heard "haan" is now likelier than a real one. Voice can no
+                # longer confirm these drafts; the supervisor taps (commit_entry returns code tap_required).
+                confirm["tap_asked"], confirm["since"] = True, None
+                st.tap_required = True
+                bus.publish("confirm_tap_required", session_id=sid, site=st.site_code, draft_ids=confirm["ids"])
+                await send_json({"type": "confirm_tap_required", "draft_ids": confirm["ids"],
+                                 "message": TAP_ASK.get(st.lang, TAP_ASK["hi"])})
+                st.say_system(f"Still no answer heard (too noisy). Say ONLY this: \"{TAP_ASK.get(st.lang, TAP_ASK['hi'])}\" "
+                              "Voice confirmation is now off for this entry: do not call commit_entry until a new read-back.")
             elapsed = time.time() - t_start
             reason = None
             if not warned and limit_s - elapsed <= 20 and limit_s > 40:
@@ -507,8 +557,9 @@ async def live(ws: WebSocket, site: str | None = None, lang: str | None = None, 
             if t.exception() and not isinstance(t.exception(), WebSocketDisconnect):
                 model_failed = True
                 log.error("live task failed: %r", t.exception())
-                with contextlib.suppress(Exception):
-                    await send_json({"type": "error", "code": "live_failed", "message": str(t.exception())})
+                with contextlib.suppress(Exception):  # never send the raw exception text to the phone
+                    await send_json({"type": "ended", "code": "model_unavailable",
+                                     "message": MODEL_DOWN.get(st.lang, MODEL_DOWN["hi"]), "lang": st.lang})
     finally:
         for t in tasks:
             t.cancel()

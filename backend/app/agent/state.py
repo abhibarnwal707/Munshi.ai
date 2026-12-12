@@ -29,6 +29,15 @@ class SessionState:
     entry_transcript: list[str] = field(default_factory=list)  # user speech since the last commit/cancel
     since_match: list[str] = field(default_factory=list)  # user speech since the last match_delivery call
     user_heard: asyncio.Event = field(default_factory=asyncio.Event)
+    # stale-confirmation guard: (monotonic time, user-turn segment, text) per transcript; the newest draft's creation
+    # time; the first agent output after it (= the read-back started). A "haan" only counts if said after that.
+    user_log: list[tuple[float, int, str]] = field(default_factory=list)
+    segment: int = 0  # increments every time the agent starts a turn
+    draft_at: float = 0.0
+    readback_at: float = -1.0
+    tap_required: bool = False  # answers to the read-back were lost in noise twice: only a tap may confirm now
+    pending_system: list[str] = field(default_factory=list)  # server events held while the agent is speaking
+    agent_busy: bool = False
     # entry context
     photos: list[str] = field(default_factory=list)
     vision_tasks: dict[str, asyncio.Task[dict[str, Any]]] = field(default_factory=dict)  # prefetch on upload
@@ -57,11 +66,36 @@ class SessionState:
         self.user_buffer.append(text)
         self.entry_transcript.append(text)
         self.since_match.append(text)
+        self.user_log.append((time.monotonic(), self.segment, text))
+        if len(self.user_log) > 80:
+            self.user_log = self.user_log[-80:]
         if len(self.entry_transcript) > 60:
             self.entry_transcript = self.entry_transcript[-60:]
         self.user_heard.set()
 
+    def on_new_draft(self) -> None:
+        """A draft was (re)made: confirmations said before its read-back no longer count."""
+        self.draft_at = time.monotonic()
+        self.tap_required = False
+
+    def on_agent_output(self) -> None:
+        if self.readback_at <= self.draft_at:
+            self.readback_at = time.monotonic()  # the first words/audio after the newest draft: its read-back
+
+    def confirmation_words(self) -> str:
+        """The user's latest turn, but only words said after the newest draft's read-back started. Never an older
+        turn: an earlier "haan" (to a clarifying question) must not confirm a draft that was never read back."""
+        if self.readback_at <= self.draft_at:
+            return ""
+        fresh = [(seg, t) for ts, seg, t in self.user_log if ts >= self.readback_at]
+        if not fresh:
+            return ""
+        last = fresh[-1][0]
+        return " ".join(t for seg, t in fresh if seg == last).strip()
+
     def on_agent_speaking(self) -> None:
+        self.segment += 1
+        self.on_agent_output()
         if self.user_buffer:
             self.last_user_turn = " ".join(self.user_buffer).strip()
             self.user_buffer.clear()
@@ -83,10 +117,20 @@ class SessionState:
     def marker(self) -> str:
         return f"[SYSTEM EVENT {self.nonce}]"
 
-    def say_system(self, text: str) -> None:
-        """Inject a server event into the live conversation (e.g. a PM decision) so Munshi speaks it."""
+    def say_system(self, text: str, urgent: bool = True) -> None:
+        """Inject a server event into the live conversation (e.g. a PM decision) so Munshi speaks it.
+        urgent=False holds it while the agent is speaking (a PM decision must not cut the read-back in half);
+        flush_system() sends it at the end of the agent's turn."""
+        if not urgent and self.agent_busy:
+            self.pending_system.append(text)
+            return
         if self.queue is not None and not self.queue.closed:
             self.queue.send_content(types.Content(role="user", parts=[types.Part(text=f"{self.marker} {text}")]))
+
+    def flush_system(self) -> None:
+        held, self.pending_system = self.pending_system, []
+        for text in held:
+            self.say_system(text)
 
 
 # Active sessions, for routing PM decisions back to the right supervisor.

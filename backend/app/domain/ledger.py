@@ -302,8 +302,12 @@ async def match_delivery(
     transcript: str | None = None, model_confidence: float | None = None, challan: dict[str, Any] | None = None,
     truck_no_photo: str | None = None, photo_id: str | None = None, qty_confirmed: bool = False,
     challan_confirmed: bool = False, created_by_id: int | None = None, policy: Policy = Policy(),
+    newest_was_read_back: bool = True,
 ) -> dict[str, Any]:
-    """Verify one delivery (one vendor + one challan, one or more item lines) and create/replace its draft GRN."""
+    """Verify one delivery (one vendor + one challan, one or more item lines) and create/replace its draft GRN.
+    newest_was_read_back: the session's newest draft has already been read back to the user, so a call with the same
+    vendor + items but another challan is a CORRECTION of it ("ruko, challan 4417 hai"). False when the model calls
+    match_delivery several times in a row for one sentence (two trucks of the same vendor): both drafts are kept."""
     if not lines:
         lines = [{"item": item, "qty": qty, "uom": uom}]
     vendors = list((await db.execute(select(Vendor))).scalars())
@@ -420,10 +424,14 @@ async def match_delivery(
     if postable and v_row and challan_no and all(b["item_row"] and b["q_base"] for b in built):
         item_ids = sorted(b["item_row"].id for b in built)
         replaced = None
-        for old in (await db.execute(select(GRN).where(GRN.session_id == session_id, GRN.status == "draft"))).scalars():
+        olds = list((await db.execute(select(GRN).where(GRN.session_id == session_id, GRN.status == "draft")
+                                      .order_by(GRN.id))).scalars())
+        newest = olds[-1].id if olds else None
+        for old in olds:
             old_items = sorted(r[0] for r in (await db.execute(
                 select(GRNLine.item_id).where(GRNLine.grn_id == old.id))).all())
-            if old.vendor_id == v_row.id and (old.challan_no == challan_no or old_items == item_ids):
+            corrects_newest = old.id == newest and newest_was_read_back and old_items == item_ids
+            if old.vendor_id == v_row.id and (old.challan_no == challan_no or corrects_newest):
                 old.status, replaced = "discarded", f"D-{old.id}"  # a correction of that draft
         value = sum((Decimal(b["q_base"]) * Decimal(b["rate"] or 0) for b in built), Decimal(0))
         g = GRN(site_id=site_id, vendor_id=v_row.id, po_id=built[0]["pl_row"].po_id if built[0]["pl_row"] else None,
@@ -551,15 +559,34 @@ async def commit_entry(db: AsyncSession, *, draft_id: str, session_id: str, conf
                                      "Save karne ko kuch nahi hai.", "Save panna onnum illa.")
         else:
             ids = _parse_ids(draft_id)
+        commit_all = draft_id.strip().lower() in ("all", "*")
         grns: list[GRN] = []
+        stale: list[GRN] = []
         for kind, num in ids:
             if kind == "D":
                 g = await db.get(GRN, num)
                 if g is None or g.session_id != session_id:
                     raise _bad_draft()
-                grns.append(g)
+                created = _aware(g.created_at)
+                if g.status == "draft" and created and _now() - created > timedelta(seconds=policy.draft_stale_seconds):
+                    stale.append(g)
+                else:
+                    grns.append(g)
             elif kind not in ("A", "E", "I"):
                 raise _bad_draft()
+        # staleness is decided for EVERY draft before anything is posted: never post some and report "not saved".
+        # "all" quietly drops a forgotten old draft; named ids that are stale reject the whole confirmation.
+        if stale and (not commit_all or not grns and all(k == "D" for k, _ in ids)):
+            for g in stale:
+                g.status = "discarded"
+            await db.commit()
+            raise CommitRejected("stale", "That read-back is too old. Let's do it again.",
+                                 "Ye entry purani ho gayi, dobara bataiye.", "Indha entry pazhasu, thirumba sollunga.")
+        if stale:
+            for g in stale:
+                g.status = "discarded"
+            dropped = {g.id for g in stale}
+            ids = [(k, n) for k, n in ids if not (k == "D" and n in dropped)]
         _check_confirmation(confirmation_text, user_transcript, tapped, policy, agent_last)
         _check_no_conflicting_numbers(user_transcript, grns, tapped)
         results = []
@@ -719,15 +746,36 @@ async def open_simple_drafts(db: AsyncSession, session_id: str) -> list[str]:
     return [f"{ {'attendance': 'A', 'issue': 'I'}.get(d.kind, 'E') }-{d.id}" for d in rows]
 
 
-async def discard_draft(db: AsyncSession, *, session_id: str) -> int:
+async def discard_draft(db: AsyncSession, *, session_id: str, draft_ids: list[str] | None = None) -> int:
+    """Discard this session's open drafts; with draft_ids only those ("D-12", "A-3"), e.g. the card the NAHI tap
+    was on, so other entries waiting in the basket survive."""
+    only: set[tuple[str, int]] | None = None
+    if draft_ids:
+        only = set()
+        for part in draft_ids:
+            with contextlib.suppress(ValueError):
+                k, num = str(part).strip().upper().split("-", 1)
+                only.add((k, int(num)))
     n = 0
     for g in (await db.execute(select(GRN).where(GRN.session_id == session_id, GRN.status == "draft"))).scalars():
-        g.status, n = "discarded", n + 1
+        if only is None or ("D", g.id) in only:
+            g.status, n = "discarded", n + 1
     for dr in (await db.execute(select(Draft).where(Draft.session_id == session_id,
                                                     Draft.status == "draft"))).scalars():
-        dr.status, n = "discarded", n + 1
+        key = ({"attendance": "A", "expense": "E", "issue": "I"}.get(dr.kind, "E"), dr.id)
+        if only is None or key in only:
+            dr.status, n = "discarded", n + 1
     await db.commit()
     return n
+
+
+async def refresh_drafts(db: AsyncSession, session_id: str) -> int:
+    """A resumed session reads its waiting drafts back again: restart their 5-minute staleness clock."""
+    from sqlalchemy import update
+
+    r = await db.execute(update(GRN).where(GRN.session_id == session_id, GRN.status == "draft").values(created_at=_now()))
+    await db.commit()
+    return int(r.rowcount or 0)  # type: ignore[attr-defined]
 
 
 # --------------------------------------------------------------------------- undo
@@ -893,8 +941,22 @@ async def prepare_attendance(db: AsyncSession, *, site_id: int, session_id: str,
     if unknown:
         return {"ok": True, "next_action": "CLARIFY", "clarify_fields": ["absent_names"], "unknown_names": unknown,
                 "candidates": {n: [c.__dict__ for c in matching.match(n, ents).candidates[:2]] for n in unknown}}
+    role_sum = sum(roles.values())
+    if role_sum > int(total):  # "42 mazdoor, 6 mistri": 42 in all, or 48? Never guess a head count (real-voice pilot)
+        parts = ", ".join(f"{v} {k}" for k, v in roles.items())
+        return {"ok": True, "next_action": "CLARIFY", "clarify_fields": ["total"], "total": int(total),
+                "role_sum": role_sum,
+                "message_hi": f"{parts} milakar {role_sum} hote hain, aapne kul {int(total)} bola. Kul kitne log aaye?",
+                "message_ta": f"{parts} serthu {role_sum}, neenga {int(total)} sonneenga. Mottham ethana per?",
+                "message_en": f"{parts} adds up to {role_sum}, but you said {int(total)} in all. How many in total?"}
+    others = int(total) - role_sum
+    split = ", ".join([f"{v} {k}" for k, v in roles.items()] + ([f"{others} other"] if roles and others else []))
     payload = {"day": (day or await site_today(db, site_id)).isoformat(), "total": int(total), "role_counts": roles,
-               "absent": absent, "roster_size": len(workers)}
+               "absent": absent, "roster_size": len(workers),
+               # read back the TOTAL first and the split after it, so "42 total" vs "42 + 6" is never ambiguous
+               "say_total_hi": f"kul {int(total)} log" + (f": {split}" if split else ""),
+               "say_total_ta": f"mottham {int(total)} per" + (f": {split}" if split else ""),
+               "say_total_en": f"{int(total)} in total" + (f": {split}" if split else "")}
     dr = Draft(kind="attendance", site_id=site_id, session_id=session_id, created_by=created_by, payload=payload)
     db.add(dr)
     await db.commit()

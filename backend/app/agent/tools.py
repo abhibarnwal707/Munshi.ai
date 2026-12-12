@@ -31,6 +31,13 @@ log = logging.getLogger("munshi.tools")
 
 ToolFn = Callable[..., Awaitable[dict[str, Any]]]
 
+# The photo could not be read (vision timeout / API error). The entry can still go ahead by voice.
+PHOTO_FAILED: dict[str, Any] = {
+    "ok": False, "code": "photo_read_failed",
+    "message_hi": "Photo abhi padh nahi paya. Ek aur photo bhejiye, ya bina photo ke boliye.",
+    "message_ta": "Photo ippo padikka mudiyala. Innoru photo anuppunga, illa photo illama sollunga.",
+    "message_en": "I couldn't read the photo just now. Send another photo, or tell me the entry without it."}
+
 
 class Line(BaseModel):
     """One item on the challan / in the delivery."""
@@ -90,6 +97,8 @@ def logged(st: SessionState, blocking: bool = True) -> Callable[[ToolFn], Functi
                         name=fn.__name__, call_id=call["id"], latency_ms=ms, ok=res.get("ok", True),
                         next_action=res.get("next_action"), result=_summary(res))
             st.turn_tool_ms += ms
+            if isinstance(res, dict) and res.get("draft_id") and fn.__name__ != "commit_entry":
+                st.on_new_draft()  # any "haan" said before this draft's read-back no longer counts
             if isinstance(res, dict) and res.get("draft_id") and res.get("next_action") in ("PROCEED",
                                                                                          "POST_WITH_APPROVAL"):
                 st.fresh_readback = True
@@ -123,14 +132,37 @@ def _substeps(st: SessionState, r: dict[str, Any]) -> None:
                         severity=exc[t]["severity"], detail=exc[t]["message_en"])
 
 
-async def _wait_for_user_words(st: SessionState, timeout: float = 0.8) -> str:
-    """Input transcription can lag the tool call by a few hundred ms; wait briefly for the user's words."""
-    if st.user_buffer:
-        return st.current_user_text()
-    st.user_heard.clear()
-    with contextlib.suppress(TimeoutError):
-        await asyncio.wait_for(st.user_heard.wait(), timeout)
-    return st.current_user_text()
+async def _wait_for_user_words(st: SessionState, timeout: float = 1.5) -> str:
+    """The user's words said AFTER the newest draft was read back (see SessionState.confirmation_words). Input
+    transcription can lag the tool call; wait up to `timeout` for them. Never falls back to an older turn."""
+    words = st.confirmation_words()
+    if words:
+        return words
+    loop = asyncio.get_running_loop()
+    end = loop.time() + timeout
+    while not words and loop.time() < end:
+        st.user_heard.clear()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(st.user_heard.wait(), max(0.0, end - loop.time()))
+        words = st.confirmation_words()
+    return words
+
+
+BACKGROUND: set[asyncio.Task[None]] = set()  # alert sends in flight (tests await them via drain_background)
+
+
+async def drain_background(timeout: float = 5) -> None:
+    if BACKGROUND:
+        await asyncio.wait(set(BACKGROUND), timeout=timeout)
+
+
+async def _send_alerts(st: SessionState, grn_id: int) -> None:
+    """PM alert (Pub/Sub publish + Web Push): slow network calls that must not keep the supervisor waiting in
+    silence after "haan". The approval row itself is already committed in the DB."""
+    try:
+        await approvals.request(grn_id, st.site_code, st.session_id)
+    except Exception:
+        log.exception("approval alert for GRN id %s failed", grn_id)
 
 
 async def after_commit(st: SessionState, r: dict[str, Any]) -> None:
@@ -148,8 +180,10 @@ async def after_commit(st: SessionState, r: dict[str, Any]) -> None:
             st.pending_approvals.add(x["grn_id"])
             bus.publish("substep", session_id=st.session_id, site=st.site_code, name="request_approval", ok=True,
                         detail=", ".join(x["pending_exceptions"]))
-            await approvals.request(x["grn_id"], st.site_code, st.session_id)
-            x["whatsapp_url"] = await approvals.whatsapp_link(x["grn_id"], st.base_url)
+            t = asyncio.get_running_loop().create_task(_send_alerts(st, x["grn_id"]))
+            BACKGROUND.add(t)
+            t.add_done_callback(BACKGROUND.discard)
+            x["whatsapp_url"] = await approvals.whatsapp_link(x["grn_id"], st.base_url)  # one DB read: fast
     bus.publish("ledger_changed", site=st.site_code)
     st.reset_entry()
     st.outbox.put_nowait({"type": "posted", **r})
@@ -167,12 +201,16 @@ def build_tools(st: SessionState) -> list[FunctionTool]:
         if not pid:
             return {"ok": False, "code": "no_photo", "message_hi": "Pehle challan ki photo bhejiye.",
                     "message_ta": "Challan photo anuppunga.", "message_en": "Please send the challan photo first."}
-        task = st.vision_tasks.pop(pid, None)
-        if task is not None:
-            r = await task
-        else:
-            img, mime = await photos.load_photo(pid)
-            r = await vision.read_challan(img, mime)
+        try:
+            task = st.vision_tasks.pop(pid, None)
+            if task is not None:
+                r = await task
+            else:
+                img, mime = await photos.load_photo(pid)
+                r = await vision.read_challan(img, mime)
+        except Exception as e:  # timeout / API error: ask for another photo, never "please repeat"
+            log.warning("challan read failed for %s: %r", pid, e)
+            return PHOTO_FAILED
         if not r.get("legible", True):  # F6
             return {"ok": False, "code": "photo_unclear", "problem": r.get("problem"),
                     "message_hi": "Photo saaf nahi hai, challan ki dobara photo lijiye.",
@@ -186,12 +224,16 @@ def build_tools(st: SessionState) -> list[FunctionTool]:
         pid = photo_id if photo_id in st.photos else (st.photos[-1] if st.photos else "")
         if not pid:
             return {"ok": False, "code": "no_photo"}
-        task = st.vision_tasks.pop(pid, None)
-        if task is not None:
-            r = await task
-        else:
-            img, mime = await photos.load_photo(pid)
-            r = await vision.read_plate(img, mime)
+        try:
+            task = st.vision_tasks.pop(pid, None)
+            if task is not None:
+                r = await task
+            else:
+                img, mime = await photos.load_photo(pid)
+                r = await vision.read_plate(img, mime)
+        except Exception as e:
+            log.warning("plate read failed for %s: %r", pid, e)
+            return PHOTO_FAILED
         if r.get("legible") and r.get("truck_no"):
             st.last_truck = r["truck_no"]
         return {"ok": True, **r}
@@ -213,7 +255,7 @@ def build_tools(st: SessionState) -> list[FunctionTool]:
                 transcript=" ".join(st.since_match) or None, model_confidence=confidence,
                 challan=st.last_challan, truck_no_photo=st.last_truck, photo_id=st.last_challan_photo,
                 qty_confirmed=qty_confirmed, challan_confirmed=challan_confirmed, created_by_id=st.user_id,
-                policy=policy())
+                policy=policy(), newest_was_read_back=st.readback_at > st.draft_at)
         st.since_match.clear()  # cross-check each utterance against the args it produced, not the whole entry
         _substeps(st, r)
         st.outbox.put_nowait({"type": "basket", "basket": r.get("basket", []), "last": {
@@ -229,6 +271,11 @@ def build_tools(st: SessionState) -> list[FunctionTool]:
         """Post drafts AFTER you read them back and the user said yes. draft_ids: one id ("D-12"), several
         ("D-12,D-13") or "all" for everything in the basket (deliveries D-, attendance A-, petty cash E-).
         confirmation_text = the user's exact words of confirmation."""
+        if st.tap_required:
+            return {"ok": False, "code": "tap_required",
+                    "message_en": "It is too noisy to hear your answer. Please tap the green HAAN button on the screen.",
+                    "message_hi": "Shor mein aapka jawab sunai nahi diya. Screen par hara HAAN button dabaiye.",
+                    "message_ta": "Sathathula ungal badhil kekkala. Screen-la pachai AAMAA button-a amukkunga."}
         user_words = await _wait_for_user_words(st)
         async with sf() as db:
             r = await ledger.commit_entry(db, draft_id=draft_ids, session_id=st.session_id,
@@ -374,7 +421,7 @@ def build_tools(st: SessionState) -> list[FunctionTool]:
                 bus.publish("analyst", site=st.site_code, session_id=st.session_id, question=question,
                             latency_ms=r["latency_ms"], tokens=r["tokens_in"] + r["tokens_out"], via="voice")
                 st.say_system(f"The analyst answered the user's question '{question}': {r['answer']} "
-                              "Tell the user this in ONE or TWO short sentences in their language.")
+                              "Tell the user this in ONE or TWO short sentences in their language.", urgent=False)
             except Exception as e:  # pragma: no cover
                 log.warning("analyst failed: %s", e)
                 st.say_system("The analyst could not answer right now. Tell the user briefly to try later.")

@@ -26,6 +26,7 @@ class Parked:
     pending_approvals: set[int] = field(default_factory=set)
     last_delivery_id: int | None = None
     photos: list[str] = field(default_factory=list)
+    held: list[str] = field(default_factory=list)  # server events (PM decisions) that arrived while disconnected
     parked_at: float = field(default_factory=time.time)
 
 
@@ -58,6 +59,7 @@ def restore(st: SessionState, p: Parked) -> None:
     st.pending_approvals |= p.pending_approvals
     st.last_delivery_id = p.last_delivery_id
     st.photos = list(p.photos)
+    st.pending_system.extend(p.held)  # spoken right after the reconnect (ws flushes them)
 
 
 def basket_event(drafts: list[dict[str, object]]) -> str:

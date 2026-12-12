@@ -59,13 +59,20 @@ async def decide(approval_id: int, decision: str, by: str, note: str | None, by_
                 decision=decision, by=by, note=note)
     bus.publish("ledger_changed", site=code)
     await asyncio.to_thread(_publish_pubsub, {"kind": "approval_decided", **r})
+    verdict = "APPROVED" if decision == "approved" else "REJECTED (vendor payment put on hold)"
+    say = (f"PM {by} {verdict} the exception on GRN {r['grn_no']}" + (f" with note: {note}" if note else "")
+           + ". Tell the supervisor in one short sentence.")
     for st in SESSIONS.values():
         if delivery_id in st.pending_approvals:
             st.pending_approvals.discard(delivery_id)
-            verdict = "APPROVED" if decision == "approved" else "REJECTED (vendor payment put on hold)"
-            st.say_system(f"PM {by} {verdict} the exception on GRN {r['grn_no']}"
-                          + (f" with note: {note}" if note else "") + ". Tell the supervisor in one short sentence.")
+            st.say_system(say, urgent=False)  # waits for the end of Munshi's current sentence
             st.outbox.put_nowait({"type": "approval", **r})
+    from app.live import resume
+
+    for p in resume.RECENT.values():  # the supervisor's phone dropped: tell them as soon as it reconnects
+        if delivery_id in p.pending_approvals:
+            p.pending_approvals.discard(delivery_id)
+            p.held.append(say)
     return r
 
 
@@ -160,7 +167,8 @@ async def escalation_sweep(now: Any = None) -> list[dict[str, Any]]:
             for st in SESSIONS.values():  # tell the supervisor at their next turn
                 if d["grn_id"] in st.pending_approvals:
                     st.say_system("The PM has not decided the exception on this delivery for a while; it was "
-                                  "escalated to the backup approver. Tell the supervisor in one short sentence.")
+                                  "escalated to the backup approver. Tell the supervisor in one short sentence.",
+                                  urgent=False)
     return [{k: v for k, v in d.items() if k != "payload"} for d in done]
 
 
